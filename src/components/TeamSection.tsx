@@ -11,6 +11,7 @@ import {
 import { AuthSession, FilmProject, TeamMember, TeamRole } from '../types';
 import { uid } from '../lib/storage';
 import { createProjectInvitation, syncProjectToCloud } from '../lib/api';
+import { RolePicker } from './RolePicker';
 
 interface TeamSectionProps {
   project: FilmProject;
@@ -20,37 +21,6 @@ interface TeamSectionProps {
   onChange: (next: TeamMember[]) => void;
   onRequireAuth?: () => void;
 }
-
-const ROLE_GROUPS: Array<{ label: string; roles: TeamRole[] }> = [
-  {
-    label: 'القيادة والإدارة',
-    roles: ['مخرج', 'منتج', 'مخرج إبداعي'],
-  },
-  {
-    label: 'القصة والتصميم البصري',
-    roles: [
-      'كاتب سيناريو',
-      'مهندس أوامر (AI Prompts)',
-      'مصمم شخصيات',
-      'رسام ستوري بورد',
-      'مصمم مفاهيم (Concept Artist)',
-    ],
-  },
-  {
-    label: 'التصوير والتوليد والموشن',
-    roles: [
-      'مدير تصوير',
-      'فنان فيديو بالذكاء الاصطناعي',
-      'موشن جرافيك',
-      'مؤثرات بصرية (VFX)',
-      'مصحح ألوان (Colorist)',
-    ],
-  },
-  {
-    label: 'الصوت والمونتاج والمراجعة',
-    roles: ['مونتير', 'مصمم صوت ومؤثرات', 'تعليق صوتي (Voice / AI)', 'مشاهد'],
-  },
-];
 
 const ROLE_TO_API: Record<TeamRole, string> = {
   مخرج: 'director',
@@ -211,21 +181,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
             placeholder="name@example.com"
             className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm"
           />
-          <select
-            value={role}
-            onChange={(e) => setRole(e.target.value as TeamRole)}
-            className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm"
-          >
-            {ROLE_GROUPS.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.roles.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
+          <RolePicker value={role} onChange={setRole} align="left" />
           <button
             type="submit"
             disabled={creating}
@@ -338,21 +294,12 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
                   </button>
                 )}
 
-                <select
+                <RolePicker
                   value={member.role}
-                  onChange={(e) => updateRole(member.id, e.target.value as TeamRole)}
-                  className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-xs"
-                >
-                  {ROLE_GROUPS.map((group) => (
-                    <optgroup key={group.label} label={group.label}>
-                      {group.roles.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                  onChange={(nextRole) => updateRole(member.id, nextRole)}
+                  compact
+                  align="left"
+                />
                 <button
                   onClick={() => removeMember(member.id)}
                   className="p-2 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
