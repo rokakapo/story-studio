@@ -1,0 +1,1059 @@
+import * as http from 'node:http';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+
+export const MCP_PORT = 47821;
+export const MCP_HOST = '127.0.0.1';
+export const MCP_URL = `http://${MCP_HOST}:${MCP_PORT}/mcp`;
+
+type JsonObj = Record<string, unknown>;
+
+interface McpServerOptions {
+  dataFile: () => string;
+  appVersion: () => string;
+  onDataChanged: (nextDb: JsonObj) => void;
+}
+
+const MANAGER_ROLES = new Set(['owner', 'director', 'producer', 'creative_director']);
+
+const ROLE_TO_API: Record<string, string> = {
+  مخرج: 'director',
+  منتج: 'producer',
+  'مخرج إبداعي': 'creative_director',
+  'كاتب سيناريو': 'writer',
+  'مهندس أوامر (AI Prompts)': 'prompt_engineer',
+  'مصمم شخصيات': 'character_designer',
+  'رسام ستوري بورد': 'storyboard_artist',
+  'مصمم مفاهيم (Concept Artist)': 'concept_artist',
+  'مدير تصوير': 'cinematographer',
+  'فنان فيديو بالذكاء الاصطناعي': 'ai_video_artist',
+  'موشن جرافيك': 'motion_graphics',
+  'مؤثرات بصرية (VFX)': 'vfx_artist',
+  'مصحح ألوان (Colorist)': 'colorist',
+  مونتير: 'editor',
+  'مصمم صوت ومؤثرات': 'sound_designer',
+  'تعليق صوتي (Voice / AI)': 'voice_artist',
+  مشاهد: 'viewer',
+};
+
+function uid(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+async function readDb(dataFile: string): Promise<JsonObj> {
+  try {
+    const raw = await fs.readFile(dataFile, 'utf-8');
+    const parsed = JSON.parse(raw) as JsonObj;
+    return parsed && typeof parsed === 'object' ? parsed : { projects: [] };
+  } catch {
+    return { projects: [] };
+  }
+}
+
+async function writeDb(dataFile: string, db: JsonObj, onDataChanged: (d: JsonObj) => void) {
+  await fs.mkdir(path.dirname(dataFile), { recursive: true });
+  await fs.writeFile(dataFile, JSON.stringify(db, null, 2), 'utf-8');
+  onDataChanged(db);
+}
+
+function getProjects(db: JsonObj): JsonObj[] {
+  return Array.isArray(db.projects) ? (db.projects as JsonObj[]) : [];
+}
+
+function findProject(db: JsonObj, projectId?: string): JsonObj {
+  const projects = getProjects(db);
+  const id = projectId || (typeof db.activeProjectId === 'string' ? db.activeProjectId : '');
+  const found = projects.find((p) => p.id === id) ?? projects[0];
+  if (!found) {
+    throw new Error('لا توجد مشاريع في الحساب الحالي. أنشئ مشروعاً أولاً.');
+  }
+  return found;
+}
+
+function getAuth(db: JsonObj): { accessToken: string; user: JsonObj } | null {
+  const auth = db.auth as JsonObj | undefined;
+  if (!auth || typeof auth.accessToken !== 'string') return null;
+  return { accessToken: auth.accessToken, user: (auth.user as JsonObj) ?? {} };
+}
+
+function getWorkerUrl(db: JsonObj): string {
+  const cf = db.cloudflare as JsonObj | undefined;
+  const raw =
+    cf && typeof cf.workerUrl === 'string'
+      ? cf.workerUrl
+      : 'https://story-studio-api.t-adelsolimann.workers.dev';
+  return raw.trim().replace(/\/+$/, '');
+}
+
+function assertAuthenticated(db: JsonObj) {
+  const auth = getAuth(db);
+  if (!auth) {
+    throw new Error('يرجى تسجيل الدخول داخل تطبيق Story Studio أولاً.');
+  }
+  return auth;
+}
+
+function assertCanEdit(project: JsonObj) {
+  const role = typeof project.myRole === 'string' ? project.myRole : 'owner';
+  if (role === 'viewer') {
+    throw new Error('ليست لديك صلاحية التعديل في هذا المشروع (دورك: مشاهد).');
+  }
+}
+
+function assertCanManageTeam(project: JsonObj) {
+  const role = typeof project.myRole === 'string' ? project.myRole : 'owner';
+  if (!MANAGER_ROLES.has(role)) {
+    throw new Error('إدارة الفريق وروابط الدعوة متاحة فقط للمالك أو المخرج أو المنتج أو المخرج الإبداعي.');
+  }
+}
+
+async function pushProjectToCloud(db: JsonObj, project: JsonObj): Promise<JsonObj | null> {
+  const auth = getAuth(db);
+  if (!auth) return null;
+  const workerUrl = getWorkerUrl(db);
+  const res = await fetch(`${workerUrl}/api/projects/${encodeURIComponent(String(project.id))}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${auth.accessToken}`,
+    },
+    body: JSON.stringify({
+      id: project.id,
+      title: project.title,
+      subtitle: project.subtitle ?? '',
+      archived: Boolean(project.archived),
+      data: project,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as JsonObj;
+  if (!res.ok) {
+    throw new Error(String(data.error ?? `فشل الحفظ السحابي (${res.status})`));
+  }
+  return data;
+}
+
+function arrayOf(obj: JsonObj, key: string): JsonObj[] {
+  return Array.isArray(obj[key]) ? (obj[key] as JsonObj[]) : [];
+}
+
+const TOOL_DEFINITIONS = [
+  {
+    name: 'get_studio_status',
+    description: 'Check Story Studio desktop status, signed-in account, version, and MCP URL.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'list_projects',
+    description: 'List all film projects accessible to the currently signed-in user.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'get_project',
+    description: 'Get the full details of a film project (defaults to the active project).',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_project',
+    description: 'Create a new film project and sync it to the cloud.',
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        title: { type: 'string' },
+        subtitle: { type: 'string' },
+        aspectRatio: { type: 'string', enum: ['16:9', '2.39:1', '4:3', '9:16'] },
+      },
+    },
+  },
+  {
+    name: 'update_project',
+    description: 'Update a project title or subtitle.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        title: { type: 'string' },
+        subtitle: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'archive_project',
+    description: 'Archive or restore a film project.',
+    inputSchema: {
+      type: 'object',
+      required: ['archived'],
+      properties: {
+        projectId: { type: 'string' },
+        archived: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'get_idea',
+    description: 'Get a project idea, logline, opening hook, genre, tone, and synopsis.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'update_idea',
+    description: 'Update a project idea, logline, hook, genre, tone, synopsis, aspectRatio, targetDuration, or visualKeywords.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        logline: { type: 'string' },
+        hook: { type: 'string' },
+        genre: { type: 'string' },
+        tone: { type: 'string' },
+        synopsis: { type: 'string' },
+        aspectRatio: { type: 'string', enum: ['16:9', '2.39:1', '4:3', '9:16'] },
+        targetDuration: { type: 'string' },
+        visualKeywords: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'list_characters',
+    description: 'List all characters in a project with scene counts.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_character',
+    description: 'Create a new character in a project.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        role: { type: 'string' },
+        age: { type: 'string' },
+        color: { type: 'string' },
+        appearance: { type: 'string' },
+        motivation: { type: 'string' },
+        arc: { type: 'string' },
+        notes: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'update_character',
+    description: 'Update an existing character profile.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+        name: { type: 'string' },
+        role: { type: 'string' },
+        age: { type: 'string' },
+        color: { type: 'string' },
+        appearance: { type: 'string' },
+        motivation: { type: 'string' },
+        arc: { type: 'string' },
+        notes: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'delete_character',
+    description: 'Delete a character from a project.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'get_character_sheet',
+    description: 'Get the visual character sheet structure (turnaround, head details, expressions, poses, details, colors, materials).',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'update_character_sheet',
+    description: 'Update the character sheet labels, color palette, or slots.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId', 'sheet'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+        sheet: { type: 'object' },
+      },
+    },
+  },
+  {
+    name: 'list_scenes',
+    description: 'List all scenes in order.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_scene',
+    description: 'Create a new scene (or opening Hook scene if tag is هووك (Hook)).',
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        projectId: { type: 'string' },
+        title: { type: 'string' },
+        tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
+        setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
+        timeOfDay: { type: 'string', enum: ['نهار', 'ليل', 'مغيب', 'فجر'] },
+        location: { type: 'string' },
+        lighting: { type: 'string' },
+        summary: { type: 'string' },
+        action: { type: 'string' },
+        dialogue: { type: 'string' },
+        props: { type: 'array', items: { type: 'string' } },
+        characterIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'update_scene',
+    description: 'Update fields of an existing scene.',
+    inputSchema: {
+      type: 'object',
+      required: ['sceneId'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+        title: { type: 'string' },
+        tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
+        setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
+        timeOfDay: { type: 'string', enum: ['نهار', 'ليل', 'مغيب', 'فجر'] },
+        location: { type: 'string' },
+        lighting: { type: 'string' },
+        summary: { type: 'string' },
+        action: { type: 'string' },
+        dialogue: { type: 'string' },
+        props: { type: 'array', items: { type: 'string' } },
+        characterIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'reorder_scenes',
+    description: 'Reorder scenes by passing the ordered array of sceneIds.',
+    inputSchema: {
+      type: 'object',
+      required: ['sceneIds'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
+    name: 'delete_scene',
+    description: 'Delete a scene from a project.',
+    inputSchema: {
+      type: 'object',
+      required: ['sceneId'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'list_shots',
+    description: 'List storyboard shots (optionally filtered by sceneId).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'create_shot',
+    description: 'Create a new storyboard shot.',
+    inputSchema: {
+      type: 'object',
+      required: ['sceneId', 'title'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+        title: { type: 'string' },
+        shotType: { type: 'string' },
+        cameraMovement: { type: 'string' },
+        lens: { type: 'string' },
+        durationSec: { type: 'number' },
+        description: { type: 'string' },
+        audioNote: { type: 'string' },
+        status: { type: 'string', enum: ['مسودة', 'قيد المراجعة', 'معتمد'] },
+      },
+    },
+  },
+  {
+    name: 'update_shot',
+    description: 'Update an existing storyboard shot.',
+    inputSchema: {
+      type: 'object',
+      required: ['shotId'],
+      properties: {
+        projectId: { type: 'string' },
+        shotId: { type: 'string' },
+        sceneId: { type: 'string' },
+        title: { type: 'string' },
+        shotType: { type: 'string' },
+        cameraMovement: { type: 'string' },
+        lens: { type: 'string' },
+        durationSec: { type: 'number' },
+        description: { type: 'string' },
+        audioNote: { type: 'string' },
+        status: { type: 'string', enum: ['مسودة', 'قيد المراجعة', 'معتمد'] },
+      },
+    },
+  },
+  {
+    name: 'delete_shot',
+    description: 'Delete a storyboard shot.',
+    inputSchema: {
+      type: 'object',
+      required: ['shotId'],
+      properties: {
+        projectId: { type: 'string' },
+        shotId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'export_shot_list',
+    description: 'Export the project shot list as structured Markdown table or JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        format: { type: 'string', enum: ['markdown', 'json'] },
+      },
+    },
+  },
+  {
+    name: 'list_team',
+    description: 'List project team members and their roles.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_invite',
+    description: 'Create a private invitation link for a new team member (managers only).',
+    inputSchema: {
+      type: 'object',
+      required: ['name', 'email', 'role'],
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        email: { type: 'string' },
+        role: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'update_member_role',
+    description: 'Update an existing team member role (managers only).',
+    inputSchema: {
+      type: 'object',
+      required: ['memberId', 'role'],
+      properties: {
+        projectId: { type: 'string' },
+        memberId: { type: 'string' },
+        role: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'list_files',
+    description: 'List project files and linked scenes.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'link_file_to_scene',
+    description: 'Link a project file to a specific scene.',
+    inputSchema: {
+      type: 'object',
+      required: ['fileId', 'sceneId'],
+      properties: {
+        projectId: { type: 'string' },
+        fileId: { type: 'string' },
+        sceneId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'sync_project_now',
+    description: 'Push the project immediately to the cloud so Web and Desktop stay in sync.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+];
+
+async function executeTool(
+  name: string,
+  args: JsonObj,
+  opts: McpServerOptions
+): Promise<unknown> {
+  const dataFile = opts.dataFile();
+  const db = await readDb(dataFile);
+
+  if (name === 'get_studio_status') {
+    const auth = getAuth(db);
+    return {
+      service: 'story-studio-mcp',
+      version: opts.appVersion(),
+      mcpUrl: MCP_URL,
+      signedIn: Boolean(auth),
+      user: auth ? { name: auth.user.name, email: auth.user.email, systemRole: auth.user.systemRole } : null,
+      projectCount: getProjects(db).length,
+      activeProjectId: db.activeProjectId ?? null,
+    };
+  }
+
+  assertAuthenticated(db);
+
+  if (name === 'list_projects') {
+    return getProjects(db).map((p) => ({
+      id: p.id,
+      title: p.title,
+      subtitle: p.subtitle,
+      archived: Boolean(p.archived),
+      myRole: p.myRole ?? 'owner',
+      sceneCount: arrayOf(p, 'scenes').length,
+      characterCount: arrayOf(p, 'characters').length,
+      shotCount: arrayOf(p, 'shots').length,
+      updatedAt: p.updatedAt,
+    }));
+  }
+
+  if (name === 'create_project') {
+    const now = new Date().toISOString();
+    const project: JsonObj = {
+      id: uid('proj'),
+      title: String(args.title ?? '').trim() || 'مشروع جديد',
+      subtitle: typeof args.subtitle === 'string' ? args.subtitle : 'مشروع فيلم جديد',
+      archived: false,
+      myRole: 'owner',
+      updatedAt: now,
+      idea: {
+        logline: '',
+        hook: '',
+        genre: 'دراما',
+        tone: '',
+        synopsis: '',
+        aspectRatio: typeof args.aspectRatio === 'string' ? args.aspectRatio : '16:9',
+        targetDuration: '10 دقائق',
+        visualKeywords: [],
+      },
+      characters: [],
+      scenes: [],
+      shots: [],
+      team: [],
+      files: [],
+    };
+    db.projects = [project, ...getProjects(db)];
+    db.activeProjectId = project.id;
+    await pushProjectToCloud(db, project).catch(() => undefined);
+    await writeDb(dataFile, db, opts.onDataChanged);
+    return { ok: true, project };
+  }
+
+  const project = findProject(db, typeof args.projectId === 'string' ? args.projectId : undefined);
+  const saveAndSync = async () => {
+    project.updatedAt = new Date().toISOString();
+    await pushProjectToCloud(db, project).catch(() => undefined);
+    await writeDb(dataFile, db, opts.onDataChanged);
+  };
+
+  switch (name) {
+    case 'get_project':
+      return project;
+
+    case 'update_project':
+      assertCanEdit(project);
+      if (typeof args.title === 'string') project.title = args.title;
+      if (typeof args.subtitle === 'string') project.subtitle = args.subtitle;
+      await saveAndSync();
+      return { ok: true, id: project.id, title: project.title, subtitle: project.subtitle };
+
+    case 'archive_project':
+      assertCanEdit(project);
+      project.archived = Boolean(args.archived);
+      await saveAndSync();
+      return { ok: true, id: project.id, archived: project.archived };
+
+    case 'get_idea':
+      return project.idea ?? {};
+
+    case 'update_idea': {
+      assertCanEdit(project);
+      const current = (project.idea as JsonObj) ?? {};
+      const next: JsonObj = { ...current };
+      for (const k of ['logline', 'hook', 'genre', 'tone', 'synopsis', 'aspectRatio', 'targetDuration', 'visualKeywords']) {
+        if (args[k] !== undefined) next[k] = args[k];
+      }
+      project.idea = next;
+      await saveAndSync();
+      return { ok: true, idea: next };
+    }
+
+    case 'list_characters': {
+      const scenes = arrayOf(project, 'scenes');
+      return arrayOf(project, 'characters').map((c) => ({
+        ...c,
+        sceneCount: scenes.filter((s) => Array.isArray(s.characterIds) && s.characterIds.includes(c.id)).length,
+      }));
+    }
+
+    case 'create_character': {
+      assertCanEdit(project);
+      const item: JsonObj = {
+        id: uid('char'),
+        name: String(args.name),
+        role: String(args.role ?? 'دور مساعد'),
+        age: String(args.age ?? ''),
+        color: String(args.color ?? '#f5e01d'),
+        appearance: String(args.appearance ?? ''),
+        motivation: String(args.motivation ?? ''),
+        arc: String(args.arc ?? ''),
+        notes: String(args.notes ?? ''),
+      };
+      project.characters = [...arrayOf(project, 'characters'), item];
+      await saveAndSync();
+      return { ok: true, character: item };
+    }
+
+    case 'update_character': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'characters');
+      const idx = list.findIndex((c) => c.id === args.characterId);
+      if (idx === -1) throw new Error('الشخصية غير موجودة.');
+      const next = { ...list[idx] };
+      for (const k of ['name', 'role', 'age', 'color', 'appearance', 'motivation', 'arc', 'notes']) {
+        if (args[k] !== undefined) next[k] = args[k];
+      }
+      list[idx] = next;
+      project.characters = list;
+      await saveAndSync();
+      return { ok: true, character: next };
+    }
+
+    case 'delete_character': {
+      assertCanEdit(project);
+      project.characters = arrayOf(project, 'characters').filter((c) => c.id !== args.characterId);
+      await saveAndSync();
+      return { ok: true, deletedId: args.characterId };
+    }
+
+    case 'get_character_sheet': {
+      const ch = arrayOf(project, 'characters').find((c) => c.id === args.characterId);
+      if (!ch) throw new Error('الشخصية غير موجودة.');
+      return { characterId: ch.id, name: ch.name, sheet: ch.sheet ?? null };
+    }
+
+    case 'update_character_sheet': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'characters');
+      const idx = list.findIndex((c) => c.id === args.characterId);
+      if (idx === -1) throw new Error('الشخصية غير موجودة.');
+      list[idx] = { ...list[idx], sheet: args.sheet };
+      project.characters = list;
+      await saveAndSync();
+      return { ok: true, characterId: args.characterId };
+    }
+
+    case 'list_scenes':
+      return arrayOf(project, 'scenes');
+
+    case 'create_scene': {
+      assertCanEdit(project);
+      const tag = typeof args.tag === 'string' ? args.tag : 'مشهد عادي';
+      const scene: JsonObj = {
+        id: uid('scene'),
+        title: String(args.title),
+        tag,
+        setting: String(args.setting ?? 'داخلي'),
+        timeOfDay: String(args.timeOfDay ?? 'ليل'),
+        location: String(args.location ?? ''),
+        lighting: String(args.lighting ?? ''),
+        summary: String(args.summary ?? ''),
+        action: String(args.action ?? ''),
+        dialogue: String(args.dialogue ?? ''),
+        props: Array.isArray(args.props) ? args.props : [],
+        characterIds: Array.isArray(args.characterIds) ? args.characterIds : [],
+      };
+      const existing = arrayOf(project, 'scenes');
+      project.scenes = tag === 'هووك (Hook)' ? [scene, ...existing] : [...existing, scene];
+      await saveAndSync();
+      return { ok: true, scene };
+    }
+
+    case 'update_scene': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'scenes');
+      const idx = list.findIndex((s) => s.id === args.sceneId);
+      if (idx === -1) throw new Error('المشهد غير موجود.');
+      const next = { ...list[idx] };
+      for (const k of ['title', 'tag', 'setting', 'timeOfDay', 'location', 'lighting', 'summary', 'action', 'dialogue', 'props', 'characterIds']) {
+        if (args[k] !== undefined) next[k] = args[k];
+      }
+      list[idx] = next;
+      project.scenes = list;
+      await saveAndSync();
+      return { ok: true, scene: next };
+    }
+
+    case 'reorder_scenes': {
+      assertCanEdit(project);
+      const ids = Array.isArray(args.sceneIds) ? (args.sceneIds as string[]) : [];
+      const existing = arrayOf(project, 'scenes');
+      const map = new Map(existing.map((s) => [String(s.id), s]));
+      const reordered: JsonObj[] = [];
+      for (const id of ids) {
+        const s = map.get(id);
+        if (s) {
+          reordered.push(s);
+          map.delete(id);
+        }
+      }
+      for (const leftover of map.values()) reordered.push(leftover);
+      project.scenes = reordered;
+      await saveAndSync();
+      return { ok: true, order: reordered.map((s) => s.id) };
+    }
+
+    case 'delete_scene': {
+      assertCanEdit(project);
+      project.scenes = arrayOf(project, 'scenes').filter((s) => s.id !== args.sceneId);
+      await saveAndSync();
+      return { ok: true, deletedId: args.sceneId };
+    }
+
+    case 'list_shots': {
+      const shots = arrayOf(project, 'shots');
+      return args.sceneId ? shots.filter((s) => s.sceneId === args.sceneId) : shots;
+    }
+
+    case 'create_shot': {
+      assertCanEdit(project);
+      const shot: JsonObj = {
+        id: uid('shot'),
+        sceneId: String(args.sceneId),
+        title: String(args.title),
+        shotType: String(args.shotType ?? 'لقطة متوسطة (Medium)'),
+        cameraMovement: String(args.cameraMovement ?? 'ثابتة (Static)'),
+        lens: String(args.lens ?? '35mm'),
+        durationSec: typeof args.durationSec === 'number' ? args.durationSec : 4,
+        description: String(args.description ?? ''),
+        audioNote: String(args.audioNote ?? ''),
+        status: String(args.status ?? 'مسودة'),
+      };
+      project.shots = [...arrayOf(project, 'shots'), shot];
+      await saveAndSync();
+      return { ok: true, shot };
+    }
+
+    case 'update_shot': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'shots');
+      const idx = list.findIndex((s) => s.id === args.shotId);
+      if (idx === -1) throw new Error('اللقطة غير موجودة.');
+      const next = { ...list[idx] };
+      for (const k of ['sceneId', 'title', 'shotType', 'cameraMovement', 'lens', 'durationSec', 'description', 'audioNote', 'status']) {
+        if (args[k] !== undefined) next[k] = args[k];
+      }
+      list[idx] = next;
+      project.shots = list;
+      await saveAndSync();
+      return { ok: true, shot: next };
+    }
+
+    case 'delete_shot': {
+      assertCanEdit(project);
+      project.shots = arrayOf(project, 'shots').filter((s) => s.id !== args.shotId);
+      await saveAndSync();
+      return { ok: true, deletedId: args.shotId };
+    }
+
+    case 'export_shot_list': {
+      const shots = arrayOf(project, 'shots');
+      const scenes = arrayOf(project, 'scenes');
+      if (args.format === 'json') return shots;
+      const lines = [
+        `# قائمة اللقطات — ${String(project.title)}`,
+        '',
+        '| # | اللقطة | المشهد | نوع الكادر | حركة الكاميرا | العدسة | المدة | الحالة |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      ];
+      shots.forEach((s, idx) => {
+        const scIdx = scenes.findIndex((sc) => sc.id === s.sceneId);
+        const scName = scIdx === -1 ? '—' : `مشهد ${scIdx + 1}: ${String(scenes[scIdx].title)}`;
+        lines.push(
+          `| ${idx + 1} | ${String(s.title)} | ${scName} | ${String(s.shotType)} | ${String(s.cameraMovement)} | ${String(s.lens)} | ${String(s.durationSec)}ث | ${String(s.status)} |`
+        );
+      });
+      return lines.join('\n');
+    }
+
+    case 'list_team': {
+      const canManage = MANAGER_ROLES.has(typeof project.myRole === 'string' ? project.myRole : 'owner');
+      return arrayOf(project, 'team').map((m) => {
+        if (canManage) return m;
+        const { inviteUrl: _hidden, ...rest } = m;
+        return rest;
+      });
+    }
+
+    case 'create_invite': {
+      assertCanManageTeam(project);
+      const auth = assertAuthenticated(db);
+      const workerUrl = getWorkerUrl(db);
+      await pushProjectToCloud(db, project);
+      const roleLabel = String(args.role);
+      const apiRole = ROLE_TO_API[roleLabel] ?? roleLabel;
+      const res = await fetch(`${workerUrl}/api/projects/${encodeURIComponent(String(project.id))}/invitations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${auth.accessToken}`,
+        },
+        body: JSON.stringify({
+          name: String(args.name),
+          email: String(args.email).trim().toLowerCase(),
+          role: apiRole,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as JsonObj;
+      if (!res.ok) throw new Error(String(data.error ?? `فشل إنشاء رابط الدعوة (${res.status})`));
+      const member: JsonObj = {
+        id: uid('tm'),
+        name: String(args.name),
+        email: String(args.email).trim().toLowerCase(),
+        role: roleLabel,
+        status: 'مدعو',
+        color: '#38bdf8',
+        permissions: roleLabel,
+        inviteUrl: data.inviteUrl,
+      };
+      project.team = [...arrayOf(project, 'team'), member];
+      await saveAndSync();
+      return { ok: true, inviteUrl: data.inviteUrl, expiresAt: data.expiresAt, member };
+    }
+
+    case 'update_member_role': {
+      assertCanManageTeam(project);
+      const list = arrayOf(project, 'team');
+      const idx = list.findIndex((m) => m.id === args.memberId);
+      if (idx === -1) throw new Error('العضو غير موجود.');
+      list[idx] = { ...list[idx], role: String(args.role) };
+      project.team = list;
+      await saveAndSync();
+      return { ok: true, member: list[idx] };
+    }
+
+    case 'list_files':
+      return arrayOf(project, 'files');
+
+    case 'link_file_to_scene': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'files');
+      const idx = list.findIndex((f) => f.id === args.fileId);
+      if (idx === -1) throw new Error('الملف غير موجود.');
+      list[idx] = { ...list[idx], sceneId: String(args.sceneId) };
+      project.files = list;
+      await saveAndSync();
+      return { ok: true, file: list[idx] };
+    }
+
+    case 'sync_project_now': {
+      const res = await pushProjectToCloud(db, project);
+      return { ok: true, result: res };
+    }
+
+    default:
+      throw new Error(`أداة غير معروفة: ${name}`);
+  }
+}
+
+function readJsonBody(req: http.IncomingMessage): Promise<JsonObj> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk.toString('utf-8');
+      if (body.length > 5 * 1024 * 1024) {
+        reject(new Error('Payload too large'));
+      }
+    });
+    req.on('end', () => {
+      try {
+        resolve(body ? (JSON.parse(body) as JsonObj) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function setCors(res: http.ServerResponse) {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
+}
+
+export function startMcpHttpServer(opts: McpServerOptions): {
+  url: string;
+  stop: () => void;
+} {
+  const server = http.createServer(async (req, res) => {
+    setCors(res);
+    const reqPath = (req.url ?? '/').split('?')[0];
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && (reqPath === '/health' || reqPath === '/mcp')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          status: 'ok',
+          name: 'story-studio-mcp',
+          version: opts.appVersion(),
+          transport: 'http',
+          url: MCP_URL,
+          tools: TOOL_DEFINITIONS.length,
+        })
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && reqPath === '/mcp') {
+      let msg: JsonObj;
+      try {
+        msg = await readJsonBody(req);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+        return;
+      }
+
+      const id = msg.id ?? null;
+      const method = typeof msg.method === 'string' ? msg.method : '';
+      const params = (msg.params as JsonObj) ?? {};
+
+      // JSON-RPC notifications have no id
+      if (method === 'notifications/initialized' || method.startsWith('notifications/')) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+
+      const reply = (result: unknown) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+      };
+
+      const replyError = (code: number, message: string) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
+      };
+
+      try {
+        if (method === 'initialize') {
+          reply({
+            protocolVersion: '2025-03-26',
+            capabilities: { tools: { listChanged: false } },
+            serverInfo: { name: 'story-studio', version: opts.appVersion() },
+          });
+          return;
+        }
+        if (method === 'ping') {
+          reply({});
+          return;
+        }
+        if (method === 'tools/list') {
+          reply({ tools: TOOL_DEFINITIONS });
+          return;
+        }
+        if (method === 'tools/call') {
+          const toolName = String(params.name ?? '');
+          const toolArgs = (params.arguments as JsonObj) ?? {};
+          try {
+            const output = await executeTool(toolName, toolArgs, opts);
+            reply({
+              content: [
+                {
+                  type: 'text',
+                  text: typeof output === 'string' ? output : JSON.stringify(output, null, 2),
+                },
+              ],
+            });
+          } catch (toolErr) {
+            reply({
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: toolErr instanceof Error ? toolErr.message : String(toolErr),
+                },
+              ],
+            });
+          }
+          return;
+        }
+        replyError(-32601, `Method not found: ${method}`);
+      } catch (err) {
+        replyError(-32603, err instanceof Error ? err.message : 'Internal error');
+      }
+      return;
+    }
+
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  server.on('error', () => {
+    // Port already in use (e.g., second instance) — stay quiet
+  });
+
+  server.listen(MCP_PORT, MCP_HOST);
+
+  return {
+    url: MCP_URL,
+    stop: () => server.close(),
+  };
+}

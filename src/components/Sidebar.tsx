@@ -6,6 +6,7 @@ import {
   Globe,
   LogIn,
   Moon,
+  Plug,
   RefreshCw,
   Search,
   Sun,
@@ -25,6 +26,7 @@ interface SidebarProps {
   onDeleteProject: (id: string) => void;
   onToggleTheme: () => void;
   onOpenAuth: () => void;
+  onOpenMcp?: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -38,6 +40,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteProject,
   onToggleTheme,
   onOpenAuth,
+  onOpenMcp,
 }) => {
   const { t, lang, isRTL, toggleLang } = useI18n();
   const [query, setQuery] = useState('');
@@ -287,6 +290,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {lang === 'ar' ? 'English' : 'العربية'}
           </span>
         </button>
+
+        {window.studioAPI && onOpenMcp && (
+          <button
+            type="button"
+            onClick={onOpenMcp}
+            className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between transition text-zinc-300"
+          >
+            <span className="flex items-center gap-2.5 text-xs">
+              <Plug className="w-4 h-4 text-emerald-400" />
+              {t('تكاملات AI (MCP)', 'AI Integrations (MCP)')}
+            </span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+              HTTP
+            </span>
+          </button>
+        )}
 
         <button
           onClick={onToggleTheme}

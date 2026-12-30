@@ -2,6 +2,13 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { startMcpHttpServer, MCP_URL } from './mcpServer';
+import {
+  AgentId,
+  autoRegisterInstalledAgents,
+  getMcpStatuses,
+  toggleAgentConnection,
+} from './mcpIntegrations';
 
 const DATA_FILE = () => path.join(app.getPath('userData'), 'story-studio-data.json');
 
@@ -12,6 +19,7 @@ if (process.platform === 'linux' && process.env.APPIMAGE) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let stopMcpServer: (() => void) | null = null;
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -105,6 +113,21 @@ ipcMain.handle('studio:getAppInfo', async () => ({
 app.whenReady().then(() => {
   createWindow();
 
+  // Start local HTTP MCP server on 127.0.0.1:47821/mcp
+  const mcp = startMcpHttpServer({
+    dataFile: DATA_FILE,
+    appVersion: () => app.getVersion(),
+    onDataChanged: (nextDb) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('studio:mcpDataUpdated', nextDb);
+      }
+    },
+  });
+  stopMcpServer = mcp.stop;
+
+  // Auto-register Story Studio HTTP MCP into any INSTALLED AI agents (skips non-installed silently)
+  void autoRegisterInstalledAgents().catch(() => undefined);
+
   // Consent-based updater: NEVER downloads or installs without explicit user approval
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -180,6 +203,26 @@ ipcMain.handle('studio:installUpdate', async () => {
   if (!app.isPackaged) return { ok: false };
   autoUpdater.quitAndInstall(false, true);
   return { ok: true };
+});
+
+ipcMain.handle('studio:getMcpInfo', async () => ({
+  url: MCP_URL,
+  agents: await getMcpStatuses(),
+}));
+
+ipcMain.handle('studio:autoRegisterMcp', async () => ({
+  url: MCP_URL,
+  agents: await autoRegisterInstalledAgents(),
+}));
+
+ipcMain.handle('studio:toggleMcpAgent', async (_event, agentId: AgentId, enable: boolean) => ({
+  url: MCP_URL,
+  agents: await toggleAgentConnection(agentId, enable),
+}));
+
+app.on('before-quit', () => {
+  stopMcpServer?.();
+  stopMcpServer = null;
 });
 
 app.on('window-all-closed', () => {

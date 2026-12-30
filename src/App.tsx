@@ -33,6 +33,7 @@ import { AuthModal } from './components/AuthModal';
 import { WebLanding } from './components/WebLanding';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { UpdateBanner } from './components/UpdateBanner';
+import { McpModal } from './components/McpModal';
 import { LangToggle, useI18n } from './lib/i18n';
 
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
@@ -50,6 +51,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>('scenes');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showMcpModal, setShowMcpModal] = useState(false);
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('invite');
@@ -121,6 +123,19 @@ export default function App() {
       }
     });
   }, []);
+
+  // Reflect edits made by local AI agents through the HTTP MCP server immediately in UI
+  useEffect(() => {
+    const api = window.studioAPI;
+    if (!api?.onMcpDataUpdated) return;
+    return api.onMcpDataUpdated((nextDb) => {
+      if (nextDb && Array.isArray(nextDb.projects)) {
+        setDb(nextDb);
+        setSyncMessage(t('تم التحديث عبر MCP', 'Updated via MCP'));
+        window.setTimeout(() => setSyncMessage(''), 2500);
+      }
+    });
+  }, [t]);
 
   useEffect(() => {
     if (!db) return;
@@ -476,6 +491,7 @@ export default function App() {
             setDb((prev) => (prev ? { ...prev, darkMode: !prev.darkMode } : prev))
           }
           onOpenAuth={() => setShowAuthModal(true)}
+          onOpenMcp={() => setShowMcpModal(true)}
         />
       )}
 
@@ -750,6 +766,8 @@ export default function App() {
           onClose={clearInviteFromUrl}
         />
       )}
+
+      {showMcpModal && <McpModal onClose={() => setShowMcpModal(false)} />}
 
       <UpdateBanner />
     </div>

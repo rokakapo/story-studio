@@ -189,6 +189,16 @@ export interface StudioDatabase {
   auth?: AuthSession | null;
 }
 
+export interface AgentIntegrationStatus {
+  id: 'claude-desktop' | 'claude-code' | 'antigravity' | 'opencode' | 'hermes';
+  name: string;
+  installed: boolean;
+  connected: boolean;
+  configPath: string;
+  mcpUrl: string;
+  error?: string;
+}
+
 export interface UpdateStatusPayload {
   state: 'available' | 'downloading' | 'downloaded' | 'error';
   version?: string;
@@ -214,6 +224,13 @@ declare global {
       downloadUpdate?: () => Promise<{ ok: boolean }>;
       installUpdate?: () => Promise<{ ok: boolean }>;
       onUpdateStatus?: (cb: (status: UpdateStatusPayload) => void) => () => void;
+      getMcpInfo?: () => Promise<{ url: string; agents: AgentIntegrationStatus[] }>;
+      autoRegisterMcp?: () => Promise<{ url: string; agents: AgentIntegrationStatus[] }>;
+      toggleMcpAgent?: (
+        agentId: AgentIntegrationStatus['id'],
+        enable: boolean
+      ) => Promise<{ url: string; agents: AgentIntegrationStatus[] }>;
+      onMcpDataUpdated?: (cb: (nextDb: StudioDatabase) => void) => () => void;
     };
   }
 }

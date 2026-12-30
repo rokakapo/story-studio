@@ -1,0 +1,21 @@
+#!/bin/bash
+set -e
+
+APP_DIR="/opt/story-studio-desktop"
+if [ -d "/opt/Story Studio" ] && [ ! -d "$APP_DIR" ]; then
+  mv "/opt/Story Studio" "$APP_DIR"
+fi
+
+if [ -d "$APP_DIR" ]; then
+  ln -sf "$APP_DIR/story-studio-desktop" /usr/bin/story-studio-desktop
+  if [ -f "$APP_DIR/chrome-sandbox" ]; then
+    chown root:root "$APP_DIR/chrome-sandbox" || true
+    chmod 4755 "$APP_DIR/chrome-sandbox" || true
+  fi
+fi
+
+DESKTOP_FILE="/usr/share/applications/story-studio-desktop.desktop"
+if [ -f "$DESKTOP_FILE" ]; then
+  sed -i 's|Exec=.*|Exec=/usr/bin/story-studio-desktop %U|' "$DESKTOP_FILE" || true
+  update-desktop-database /usr/share/applications 2>/dev/null || true
+fi

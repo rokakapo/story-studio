@@ -18,11 +18,15 @@ publish:
 
 linux:
   maintainer: Story Studio <63700643+rokakapo@users.noreply.github.com>
+  executableName: story-studio-desktop
   target:
     - AppImage
     - deb
   category: Graphics
   artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+
+deb:
+  afterInstall: build/linux/postinst
 
 win:
   target:
