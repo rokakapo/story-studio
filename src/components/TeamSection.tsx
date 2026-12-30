@@ -11,7 +11,10 @@ import {
 import { AuthSession, FilmProject, TeamMember, TeamRole } from '../types';
 import { uid } from '../lib/storage';
 import { createProjectInvitation, syncProjectToCloud } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { RolePicker } from './RolePicker';
+
+const MANAGER_ROLES = new Set(['owner', 'director', 'producer', 'creative_director']);
 
 interface TeamSectionProps {
   project: FilmProject;
@@ -72,6 +75,8 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
   onChange,
   onRequireAuth,
 }) => {
+  const { t } = useI18n();
+  const canManageTeam = MANAGER_ROLES.has(project.myRole ?? 'owner');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<TeamRole>('رسام ستوري بورد');
@@ -151,15 +156,23 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
       <div>
         <h2 className="text-2xl font-bold flex items-center gap-2">
           <Users2 className="w-6 h-6 text-studio-yellow" />
-          فريق العمل والصلاحيات
+          {t('فريق العمل والصلاحيات', 'Team & Role Permissions')}
         </h2>
         <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-          أضف بيانات العضو (الاسم، البريد، الدور) وسيتم إنشاء <strong>رابط دعوة خاص</strong> يضبط
-          من خلاله كلمة المرور الخاصة به ويدخل مباشرة للمشروع.
+          {canManageTeam
+            ? t(
+                'أضف بيانات العضو (الاسم، البريد، الدور) وسيتم إنشاء رابط دعوة خاص يضبط من خلاله كلمة المرور الخاصة به ويدخل مباشرة للمشروع.',
+                'Add a member (name, email, role) to generate a private invite link where they set their password and join this project.'
+              )
+            : t(
+                'عرض أعضاء المشروع وأدوارهم. إضافة الأعضاء أو إنشاء روابط الدعوة أو تعديل الأدوار متاحة فقط للمالك والمخرج والمنتج والمخرج الإبداعي.',
+                'View project members and roles. Inviting members, generating invite links, or changing roles is restricted to Owner, Director, Producer, and Creative Director.'
+              )}
         </p>
       </div>
 
-      {/* Invite form */}
+      {/* Invite form (managers only) */}
+      {canManageTeam && (
       <form
         onSubmit={invite}
         className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-5 space-y-3"
@@ -232,6 +245,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
           </div>
         )}
       </form>
+      )}
 
       {/* Roster */}
       <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -274,7 +288,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {member.inviteUrl && (
+                {canManageTeam && member.inviteUrl && (
                   <button
                     type="button"
                     onClick={() => copyText(member.inviteUrl!, member.id)}
@@ -283,29 +297,37 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
                     {copiedId === member.id ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        تم النسخ
+                        {t('تم النسخ', 'Copied')}
                       </>
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5" />
-                        نسخ رابط الدعوة
+                        {t('نسخ رابط الدعوة', 'Copy invite link')}
                       </>
                     )}
                   </button>
                 )}
 
-                <RolePicker
-                  value={member.role}
-                  onChange={(nextRole) => updateRole(member.id, nextRole)}
-                  compact
-                  align="left"
-                />
-                <button
-                  onClick={() => removeMember(member.id)}
-                  className="p-2 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                {canManageTeam ? (
+                  <>
+                    <RolePicker
+                      value={member.role}
+                      onChange={(nextRole) => updateRole(member.id, nextRole)}
+                      compact
+                      align="left"
+                    />
+                    <button
+                      onClick={() => removeMember(member.id)}
+                      className="p-2 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </>
+                ) : (
+                  <span className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    {member.role}
+                  </span>
+                )}
               </div>
             </div>
           ))

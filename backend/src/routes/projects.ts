@@ -99,16 +99,29 @@ projectRoutes.get('/', async (c) => {
     }>();
 
   return c.json({
-    projects: (results ?? []).map((r) => ({
-      id: r.id,
-      title: r.title,
-      subtitle: r.subtitle,
-      version: r.version,
-      archived: Boolean(r.archived),
-      updatedAt: r.updated_at,
-      myRole: r.my_role,
-      data: JSON.parse(r.data_json),
-    })),
+    projects: (results ?? []).map((r) => {
+      const parsedData = JSON.parse(r.data_json) as Record<string, unknown>;
+      const canManage = ROLE_MANAGERS.includes(r.my_role);
+      if (!canManage && Array.isArray(parsedData.team)) {
+        parsedData.team = parsedData.team.map((member) => {
+          if (member && typeof member === 'object') {
+            const { inviteUrl: _hidden, ...rest } = member as Record<string, unknown>;
+            return rest;
+          }
+          return member;
+        });
+      }
+      return {
+        id: r.id,
+        title: r.title,
+        subtitle: r.subtitle,
+        version: r.version,
+        archived: Boolean(r.archived),
+        updatedAt: r.updated_at,
+        myRole: r.my_role,
+        data: parsedData,
+      };
+    }),
   });
 });
 

@@ -153,6 +153,7 @@ export interface FilmProject {
   subtitle: string;
   archived: boolean;
   updatedAt: string;
+  myRole?: string;
   idea: IdeaData;
   characters: Character[];
   scenes: SceneItem[];

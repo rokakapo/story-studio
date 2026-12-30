@@ -82,6 +82,7 @@ export async function fetchCloudProjects(
     subtitle: item.subtitle,
     archived: item.archived,
     updatedAt: item.updatedAt,
+    myRole: item.myRole,
   }));
 }
 
