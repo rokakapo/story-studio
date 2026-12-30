@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -98,11 +99,68 @@ ipcMain.handle('studio:getAppInfo', async () => ({
 app.whenReady().then(() => {
   createWindow();
 
+  // Consent-based updater: NEVER downloads or installs without explicit user approval
+  autoUpdater.autoDownload = false;
+  autoUpdater.autoInstallOnAppQuit = false;
+
+  const sendUpdateStatus = (payload: Record<string, unknown>) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('studio:updateStatus', payload);
+    }
+  };
+
+  autoUpdater.on('update-available', (info) => {
+    sendUpdateStatus({ state: 'available', version: info.version });
+  });
+
+  autoUpdater.on('download-progress', (progress) => {
+    sendUpdateStatus({
+      state: 'downloading',
+      percent: Math.round(progress.percent),
+    });
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdateStatus({ state: 'downloaded', version: info.version });
+  });
+
+  autoUpdater.on('error', (err) => {
+    sendUpdateStatus({
+      state: 'error',
+      message: err?.message ?? 'تعذر التحقق من التحديثات',
+    });
+  });
+
+  if (app.isPackaged) {
+    // Give the window a few seconds to render before checking GitHub Releases
+    setTimeout(() => {
+      autoUpdater.checkForUpdates().catch(() => undefined);
+    }, 5000);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
   });
+});
+
+ipcMain.handle('studio:checkForUpdates', async () => {
+  if (!app.isPackaged) return { ok: false, reason: 'dev' };
+  await autoUpdater.checkForUpdates();
+  return { ok: true };
+});
+
+ipcMain.handle('studio:downloadUpdate', async () => {
+  if (!app.isPackaged) return { ok: false };
+  await autoUpdater.downloadUpdate();
+  return { ok: true };
+});
+
+ipcMain.handle('studio:installUpdate', async () => {
+  if (!app.isPackaged) return { ok: false };
+  autoUpdater.quitAndInstall(false, true);
+  return { ok: true };
 });
 
 app.on('window-all-closed', () => {

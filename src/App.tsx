@@ -30,6 +30,7 @@ import { FilesSection } from './components/FilesSection';
 import { AuthModal } from './components/AuthModal';
 import { WebLanding } from './components/WebLanding';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
+import { UpdateBanner } from './components/UpdateBanner';
 
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
   { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
@@ -604,6 +605,8 @@ export default function App() {
           onClose={clearInviteFromUrl}
         />
       )}
+
+      <UpdateBanner />
     </div>
   );
 }

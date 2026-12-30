@@ -188,6 +188,13 @@ export interface StudioDatabase {
   auth?: AuthSession | null;
 }
 
+export interface UpdateStatusPayload {
+  state: 'available' | 'downloading' | 'downloaded' | 'error';
+  version?: string;
+  percent?: number;
+  message?: string;
+}
+
 declare global {
   interface Window {
     studioAPI?: {
@@ -195,6 +202,10 @@ declare global {
       saveData: (payload: StudioDatabase) => Promise<{ ok: boolean; path: string }>;
       pickFiles: () => Promise<Array<{ name: string; localPath: string; size: number; ext: string }>>;
       getAppInfo: () => Promise<{ version: string; platform: string; arch: string; userDataPath: string }>;
+      checkForUpdates?: () => Promise<{ ok: boolean }>;
+      downloadUpdate?: () => Promise<{ ok: boolean }>;
+      installUpdate?: () => Promise<{ ok: boolean }>;
+      onUpdateStatus?: (cb: (status: UpdateStatusPayload) => void) => () => void;
     };
   }
 }
