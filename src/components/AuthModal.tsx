@@ -8,6 +8,7 @@ interface AuthModalProps {
   session: AuthSession | null | undefined;
   onSessionChange: (next: AuthSession | null) => void;
   onClose: () => void;
+  closable?: boolean;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -15,6 +16,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   session,
   onSessionChange,
   onClose,
+  closable = true,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
@@ -57,13 +59,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <Lock className="w-4 h-4 text-studio-yellow" />
             {session ? 'حسابك وصلاحياتك السحابية' : 'تسجيل الدخول إلى ستوري ستوديو'}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded hover:bg-zinc-800 text-zinc-400"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {closable && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1 rounded hover:bg-zinc-800 text-zinc-400"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
 
         {session ? (

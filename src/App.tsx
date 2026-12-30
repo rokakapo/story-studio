@@ -250,7 +250,18 @@ export default function App() {
 
   const updateAuth = async (auth: AuthSession | null) => {
     if (!auth) {
-      setDb((prev) => (prev ? { ...prev, auth: null } : prev));
+      // Clear cached projects on logout so no data from the previous user remains visible
+      dirtyProjectIdsRef.current.clear();
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              auth: null,
+              projects: [],
+              activeProjectId: '',
+            }
+          : prev
+      );
       return;
     }
 
@@ -320,19 +331,43 @@ export default function App() {
     setDb((prev) => (prev ? { ...prev, activeProjectId: projectId } : prev));
   };
 
-  // On Web, show the dark cinema landing page until the user signs in
-  if (!window.studioAPI && !db.auth) {
+  // Strict auth gate on BOTH Web and Desktop:
+  // Unauthenticated users never see any workspace, sidebar, or project data.
+  if (!db.auth) {
+    if (!window.studioAPI) {
+      return (
+        <>
+          <WebLanding onOpenAuth={() => setShowAuthModal(true)} />
+          {showAuthModal && (
+            <AuthModal
+              workerUrl={db.cloudflare.workerUrl}
+              session={db.auth}
+              onSessionChange={updateAuth}
+              onClose={() => setShowAuthModal(false)}
+            />
+          )}
+          {pendingInviteToken && (
+            <InviteAcceptModal
+              workerUrl={db.cloudflare.workerUrl}
+              inviteToken={pendingInviteToken}
+              onAccepted={handleInviteAccepted}
+              onClose={clearInviteFromUrl}
+            />
+          )}
+          <UpdateBanner />
+        </>
+      );
+    }
+
     return (
-      <>
-        <WebLanding onOpenAuth={() => setShowAuthModal(true)} />
-        {showAuthModal && (
-          <AuthModal
-            workerUrl={db.cloudflare.workerUrl}
-            session={db.auth}
-            onSessionChange={updateAuth}
-            onClose={() => setShowAuthModal(false)}
-          />
-        )}
+      <div className="h-screen w-screen bg-zinc-950 flex items-center justify-center p-4">
+        <AuthModal
+          workerUrl={db.cloudflare.workerUrl}
+          session={null}
+          closable={false}
+          onSessionChange={updateAuth}
+          onClose={() => undefined}
+        />
         {pendingInviteToken && (
           <InviteAcceptModal
             workerUrl={db.cloudflare.workerUrl}
@@ -341,7 +376,8 @@ export default function App() {
             onClose={clearInviteFromUrl}
           />
         )}
-      </>
+        <UpdateBanner />
+      </div>
     );
   }
 
