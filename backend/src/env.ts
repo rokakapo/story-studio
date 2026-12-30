@@ -8,11 +8,21 @@ export interface Env {
 export type ProjectRole =
   | 'owner'
   | 'director'
-  | 'writer'
   | 'producer'
-  | 'cinematographer'
+  | 'creative_director'
+  | 'writer'
+  | 'prompt_engineer'
+  | 'character_designer'
   | 'storyboard_artist'
+  | 'concept_artist'
+  | 'cinematographer'
+  | 'ai_video_artist'
+  | 'motion_graphics'
+  | 'vfx_artist'
+  | 'colorist'
   | 'editor'
+  | 'sound_designer'
+  | 'voice_artist'
   | 'viewer';
 
 export interface AuthUser {

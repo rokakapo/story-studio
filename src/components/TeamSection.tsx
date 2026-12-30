@@ -21,34 +21,75 @@ interface TeamSectionProps {
   onRequireAuth?: () => void;
 }
 
-const ROLES: TeamRole[] = [
-  'مخرج',
-  'كاتب سيناريو',
-  'منتج',
-  'مدير تصوير',
-  'رسام ستوري بورد',
-  'مونتير',
-  'مشاهد',
+const ROLE_GROUPS: Array<{ label: string; roles: TeamRole[] }> = [
+  {
+    label: 'القيادة والإدارة',
+    roles: ['مخرج', 'منتج', 'مخرج إبداعي'],
+  },
+  {
+    label: 'القصة والتصميم البصري',
+    roles: [
+      'كاتب سيناريو',
+      'مهندس أوامر (AI Prompts)',
+      'مصمم شخصيات',
+      'رسام ستوري بورد',
+      'مصمم مفاهيم (Concept Artist)',
+    ],
+  },
+  {
+    label: 'التصوير والتوليد والموشن',
+    roles: [
+      'مدير تصوير',
+      'فنان فيديو بالذكاء الاصطناعي',
+      'موشن جرافيك',
+      'مؤثرات بصرية (VFX)',
+      'مصحح ألوان (Colorist)',
+    ],
+  },
+  {
+    label: 'الصوت والمونتاج والمراجعة',
+    roles: ['مونتير', 'مصمم صوت ومؤثرات', 'تعليق صوتي (Voice / AI)', 'مشاهد'],
+  },
 ];
 
 const ROLE_TO_API: Record<TeamRole, string> = {
   مخرج: 'director',
-  'كاتب سيناريو': 'writer',
   منتج: 'producer',
-  'مدير تصوير': 'cinematographer',
+  'مخرج إبداعي': 'creative_director',
+  'كاتب سيناريو': 'writer',
+  'مهندس أوامر (AI Prompts)': 'prompt_engineer',
+  'مصمم شخصيات': 'character_designer',
   'رسام ستوري بورد': 'storyboard_artist',
+  'مصمم مفاهيم (Concept Artist)': 'concept_artist',
+  'مدير تصوير': 'cinematographer',
+  'فنان فيديو بالذكاء الاصطناعي': 'ai_video_artist',
+  'موشن جرافيك': 'motion_graphics',
+  'مؤثرات بصرية (VFX)': 'vfx_artist',
+  'مصحح ألوان (Colorist)': 'colorist',
   مونتير: 'editor',
+  'مصمم صوت ومؤثرات': 'sound_designer',
+  'تعليق صوتي (Voice / AI)': 'voice_artist',
   مشاهد: 'viewer',
 };
 
 const ROLE_PERMISSIONS: Record<TeamRole, string> = {
   مخرج: 'تحكم كامل في المشروع والملفات والفريق',
-  'كاتب سيناريو': 'تعديل الفكرة والشخصيات والمشاهد والحوار',
   منتج: 'إدارة الملفات والجداول وصلاحيات الفريق',
-  'مدير تصوير': 'تعديل العدسات وحركة الكاميرا وقائمة اللقطات',
+  'مخرج إبداعي': 'توجيه الهوية البصرية والموافقة على الكوادر والمواد',
+  'كاتب سيناريو': 'تعديل الفكرة والهووك والشخصيات والمشاهد والحوار',
+  'مهندس أوامر (AI Prompts)': 'كتابة وتطوير أوامر التوليد للمشاهد والشخصيات واللقطات',
+  'مصمم شخصيات': 'إدارة الكاركتر شيت وتفاصيل الزوايا والألوان والخامات',
   'رسام ستوري بورد': 'رفع وتعديل إطارات الستوري بورد',
-  مونتير: 'عرض المشاهد وتصدير معاينة Animatic',
-  مشاهد: 'قراءة فقط وإضافة تعليقات',
+  'مصمم مفاهيم (Concept Artist)': 'بناء لوحات الإلهام والمواقع والأسلوب البصري',
+  'مدير تصوير': 'تعديل العدسات والإضاءة وحركة الكاميرا وقائمة اللقطات',
+  'فنان فيديو بالذكاء الاصطناعي': 'توليد ورفع لقطات الفيديو التجريبية والنهائية للستوري بورد',
+  'موشن جرافيك': 'إضافة العناصر المتحركة، العناوين، والانتقالات البصرية',
+  'مؤثرات بصرية (VFX)': 'تعديل ورفع لقطات الدمج والمؤثرات البصرية',
+  'مصحح ألوان (Colorist)': 'ضبط لوحات الألوان والمراجع اللونية للمشاهد',
+  مونتير: 'عرض المشاهد وترتيب الإيقاع ومعاينة Animatic',
+  'مصمم صوت ومؤثرات': 'رفع وإدارة المؤثرات الصوتية والموسيقى وربطها بالمشاهد',
+  'تعليق صوتي (Voice / AI)': 'رفع ملفات الحوار والتعليق الصوتي للشخصيات والمشاهد',
+  مشاهد: 'قراءة فقط ومعاينة المشروع',
 };
 
 const COLORS = ['#f5e01d', '#38bdf8', '#4ade80', '#fb7185', '#a78bfa', '#fb923c'];
@@ -175,10 +216,14 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
             onChange={(e) => setRole(e.target.value as TeamRole)}
             className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm"
           >
-            {ROLES.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
+            {ROLE_GROUPS.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.roles.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </optgroup>
             ))}
           </select>
           <button
@@ -298,10 +343,14 @@ export const TeamSection: React.FC<TeamSectionProps> = ({
                   onChange={(e) => updateRole(member.id, e.target.value as TeamRole)}
                   className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-1.5 text-xs"
                 >
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
+                  {ROLE_GROUPS.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.roles.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
                 <button

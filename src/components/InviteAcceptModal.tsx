@@ -6,11 +6,21 @@ import { acceptInvitation, InvitationPreview, previewInvitation } from '../lib/a
 const ROLE_LABELS_AR: Record<string, string> = {
   owner: 'مالك المشروع',
   director: 'مخرج',
-  writer: 'كاتب سيناريو',
   producer: 'منتج',
-  cinematographer: 'مدير تصوير',
+  creative_director: 'مخرج إبداعي',
+  writer: 'كاتب سيناريو',
+  prompt_engineer: 'مهندس أوامر (AI Prompts)',
+  character_designer: 'مصمم شخصيات',
   storyboard_artist: 'رسام ستوري بورد',
+  concept_artist: 'مصمم مفاهيم (Concept Artist)',
+  cinematographer: 'مدير تصوير',
+  ai_video_artist: 'فنان فيديو بالذكاء الاصطناعي',
+  motion_graphics: 'موشن جرافيك',
+  vfx_artist: 'مؤثرات بصرية (VFX)',
+  colorist: 'مصحح ألوان (Colorist)',
   editor: 'مونتير',
+  sound_designer: 'مصمم صوت ومؤثرات',
+  voice_artist: 'تعليق صوتي (Voice / AI)',
   viewer: 'مشاهد',
 };
 

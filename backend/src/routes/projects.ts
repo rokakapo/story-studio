@@ -32,11 +32,21 @@ projectRoutes.use('*', requireAuth);
 const ROLE_ENUM = z.enum([
   'owner',
   'director',
-  'writer',
   'producer',
-  'cinematographer',
+  'creative_director',
+  'writer',
+  'prompt_engineer',
+  'character_designer',
   'storyboard_artist',
+  'concept_artist',
+  'cinematographer',
+  'ai_video_artist',
+  'motion_graphics',
+  'vfx_artist',
+  'colorist',
   'editor',
+  'sound_designer',
+  'voice_artist',
   'viewer',
 ]);
 
@@ -192,7 +202,7 @@ projectRoutes.put('/:id', async (c) => {
   return c.json({ ok: true, id: projectId, version: nextVersion, updatedAt: now });
 });
 
-// List members & roles for a project
+const ROLE_MANAGERS = ['owner', 'director', 'producer', 'creative_director'];
 projectRoutes.get('/:id/members', async (c) => {
   const user = c.get('user');
   const projectId = c.req.param('id');
@@ -222,8 +232,8 @@ projectRoutes.post('/:id/members', async (c) => {
   const user = c.get('user');
   const projectId = c.req.param('id');
   const myRole = await getMemberRole(c.env, projectId, user.id);
-  if (!myRole || !['owner', 'director', 'producer'].includes(myRole)) {
-    return c.json({ error: 'إدارة الأدوار متاحة فقط للمالك أو المخرج أو المنتج' }, 403);
+  if (!myRole || !ROLE_MANAGERS.includes(myRole)) {
+    return c.json({ error: 'إدارة الأدوار متاحة فقط للمالك أو المخرج أو المنتج أو المخرج الإبداعي' }, 403);
   }
 
   const body = await c.req.json().catch(() => null);
@@ -258,7 +268,7 @@ projectRoutes.delete('/:id/members/:memberId', async (c) => {
   const projectId = c.req.param('id');
   const memberId = c.req.param('memberId');
   const myRole = await getMemberRole(c.env, projectId, user.id);
-  if (!myRole || !['owner', 'director', 'producer'].includes(myRole)) {
+  if (!myRole || !ROLE_MANAGERS.includes(myRole)) {
     return c.json({ error: 'غير مصرح لك بحذف الأعضاء' }, 403);
   }
   if (memberId === user.id) {
@@ -281,8 +291,8 @@ projectRoutes.post('/:id/invitations', async (c) => {
   const user = c.get('user');
   const projectId = c.req.param('id');
   const myRole = await getMemberRole(c.env, projectId, user.id);
-  if (!myRole || !['owner', 'director', 'producer'].includes(myRole)) {
-    return c.json({ error: 'إنشاء روابط الدعوة متاح فقط للمالك أو المخرج أو المنتج' }, 403);
+  if (!myRole || !ROLE_MANAGERS.includes(myRole)) {
+    return c.json({ error: 'إنشاء روابط الدعوة متاح فقط للمالك أو المخرج أو المنتج أو المخرج الإبداعي' }, 403);
   }
 
   const body = await c.req.json().catch(() => null);
