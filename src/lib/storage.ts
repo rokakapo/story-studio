@@ -6,23 +6,42 @@ const LEGACY_WORKER_URL = 'https://api.your-studio.workers.dev';
 export const DEFAULT_WORKER_URL = 'https://story-studio-api.t-adelsolimann.workers.dev';
 
 function migrateDatabase(db: StudioDatabase): StudioDatabase {
+  let changed = false;
+  let next = db;
+
   if (!db.cloudflare?.workerUrl || db.cloudflare.workerUrl.trim() === LEGACY_WORKER_URL) {
-    return {
-      ...db,
+    next = {
+      ...next,
       cloudflare: {
         bucketName: db.cloudflare?.bucketName || 'story-studio-assets',
-        autoSync: db.cloudflare?.autoSync ?? false,
+        autoSync: db.cloudflare?.autoSync ?? true,
         workerUrl: DEFAULT_WORKER_URL,
       },
     };
+    changed = true;
   }
-  return db;
+
+  // Strip the old demo seed project if still cached locally
+  const cleanedProjects = (next.projects ?? []).filter((p) => p.id !== 'proj-rakan');
+  if (cleanedProjects.length !== (next.projects ?? []).length) {
+    next = {
+      ...next,
+      projects: cleanedProjects,
+      activeProjectId:
+        next.activeProjectId === 'proj-rakan'
+          ? cleanedProjects[0]?.id ?? ''
+          : next.activeProjectId,
+    };
+    changed = true;
+  }
+
+  return changed ? next : db;
 }
 
 export async function loadDatabase(): Promise<StudioDatabase> {
   if (window.studioAPI) {
     const saved = await window.studioAPI.loadData();
-    if (saved && Array.isArray(saved.projects) && saved.projects.length > 0) {
+    if (saved && Array.isArray(saved.projects)) {
       const migrated = migrateDatabase(saved);
       if (migrated !== saved) await window.studioAPI.saveData(migrated);
       return migrated;
@@ -36,12 +55,12 @@ export async function loadDatabase(): Promise<StudioDatabase> {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StudioDatabase;
-      if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+      if (parsed && Array.isArray(parsed.projects)) {
         return migrateDatabase(parsed);
       }
     }
   } catch {
-    // Fallback to seed data
+    // Fallback to empty database
   }
   return createSeedDatabase();
 }
