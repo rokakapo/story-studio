@@ -63,13 +63,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     try {
       const res = await window.studioAPI.checkForUpdates();
       if (!res.ok) {
-        setUpdateMsg(res.reason === 'dev' ? t('وضع التطوير', 'Dev mode') : t('تعذر الفحص', 'Check failed'));
+        setUpdateMsg(
+          res.reason === 'dev'
+            ? t('وضع التطوير', 'Dev mode')
+            : res.message || t('تعذر الفحص', 'Check failed')
+        );
       } else if (res.hasUpdate) {
         setUpdateMsg(t(`متوفر v${res.latestVersion}`, `Available v${res.latestVersion}`));
       } else {
         setUpdateMsg(t('أنت على أحدث إصدار', 'Up to date'));
       }
-      window.setTimeout(() => setUpdateMsg(''), 3500);
+      window.setTimeout(() => setUpdateMsg(''), 6000);
     } catch {
       setUpdateMsg(t('تعذر الفحص', 'Check failed'));
     } finally {

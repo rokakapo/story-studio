@@ -12,6 +12,8 @@ files:
 
 publish:
   provider: github
+  owner: rokakapo
+  repo: story-studio
   releaseType: release
 
 linux:
