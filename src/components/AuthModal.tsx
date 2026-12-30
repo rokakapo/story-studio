@@ -55,7 +55,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="px-5 py-4 border-b border-zinc-800 flex items-center justify-between">
           <h3 className="font-bold flex items-center gap-2 text-base">
             <Lock className="w-4 h-4 text-studio-yellow" />
-            {session ? 'حسابك وصلاحياتك السحابية' : 'تسجيل الدخول إلى Cloudflare'}
+            {session ? 'حسابك وصلاحياتك السحابية' : 'تسجيل الدخول إلى ستوري ستوديو'}
           </h3>
           <button
             type="button"
@@ -83,7 +83,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="text-xs text-zinc-400 leading-relaxed">
-              حسابك متصل بأمان عبر JWT + D1 + R2. يمكنك الآن مزامنة مشاريعك وضبط أدوار فريق العمل لكل فيلم.
+              حسابك متصل بأمان. يمكنك الآن مزامنة مشاريعك وضبط أدوار فريق العمل لكل فيلم.
             </div>
 
             <div className="flex gap-2 pt-2">

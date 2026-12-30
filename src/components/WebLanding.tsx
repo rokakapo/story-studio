@@ -76,7 +76,7 @@ const STAGES = [
   },
   {
     step: '06',
-    title: 'الملفات السحابية (R2)',
+    title: 'الملفات السحابية',
     desc: 'تخزين آمن للنصوص والمراجع الصوتية والبصرية متزامن لحظياً بين الويب والديسكتوب.',
     icon: <FolderOpen className="w-5 h-5 text-purple-400" />,
   },
@@ -173,7 +173,7 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 text-center space-y-6">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-xs font-semibold">
           <Cloud className="w-3.5 h-3.5" />
-          مزامنة لحظية بين تطبيق الديسكتوب والويب عبر Cloudflare
+          مزامنة لحظية بين تطبيق سطح المكتب والويب
         </div>
 
         <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.25] max-w-3xl mx-auto">
@@ -229,7 +229,7 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       <section id="downloads" className="max-w-6xl mx-auto px-6 py-14 w-full">
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-5">
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            <h2 className="text-2xl font-bold">نسخة سطح المكتب (Electron)</h2>
+            <h2 className="text-2xl font-bold">نسخة سطح المكتب</h2>
             {release?.tag && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-studio-yellow/15 text-studio-yellow border border-studio-yellow/40">
                 {release.tag}
@@ -279,7 +279,7 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       </section>
 
       <footer className="mt-auto border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ستوري ستوديو — مزامنة سحابية آمنة عبر Cloudflare Workers + D1 + R2 + Durable Objects
+        ستوري ستوديو — جميع الحقوق محفوظة © 2026
       </footer>
     </div>
   );

@@ -72,7 +72,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ team, onChange }) => {
           فريق العمل والصلاحيات
         </h2>
         <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
-          أدر أعضاء المشروع وأدوارهم الإنتاجية تمهيداً لمزامنة النسخ عبر تطبيقات الديسكتوب و Cloudflare.
+          أدر أعضاء المشروع وأدوارهم الإنتاجية مع مزامنة فورية بين أجهزة فريق العمل.
         </p>
       </div>
 

@@ -101,7 +101,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
         <div>
           <h2 className="text-2xl font-bold flex items-center gap-2">
             <FolderOpen className="w-6 h-6 text-studio-yellow" />
-            مكتبة الملفات وتخزين Cloudflare R2
+            مكتبة الملفات والمرفقات
           </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
             اجمع النصوص والمراجع البصرية والصوتية واربط كل ملف بالمشهد المناسب.
@@ -198,7 +198,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                         : 'bg-zinc-700/60 text-zinc-300'
                   }`}
                 >
-                  {file.syncState}
+                  {file.syncState === 'متزامن مع R2' ? 'متزامن' : file.syncState}
                 </span>
 
                 <button
