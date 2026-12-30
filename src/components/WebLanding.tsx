@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Camera,
   Cloud,
@@ -15,6 +15,32 @@ import {
 
 interface WebLandingProps {
   onOpenAuth: () => void;
+}
+
+interface ReleaseAsset {
+  name: string;
+  browser_download_url: string;
+  size: number;
+}
+
+interface LatestReleaseInfo {
+  tag: string;
+  windowsUrl?: string;
+  linuxAppImageUrl?: string;
+  linuxDebUrl?: string;
+  macUrl?: string;
+}
+
+const RELEASES_FALLBACK_URL = 'https://github.com/rokakapo/story-studio/releases/latest';
+const RELEASES_API_URL = 'https://api.github.com/repos/rokakapo/story-studio/releases/latest';
+
+function detectVisitorOS(): 'windows' | 'linux' | 'mac' | null {
+  if (typeof navigator === 'undefined') return null;
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('win')) return 'windows';
+  if (ua.includes('mac')) return 'mac';
+  if (ua.includes('linux')) return 'linux';
+  return null;
 }
 
 const STAGES = [
@@ -57,6 +83,66 @@ const STAGES = [
 ];
 
 export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
+  const [release, setRelease] = useState<LatestReleaseInfo | null>(null);
+  const visitorOS = detectVisitorOS();
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(RELEASES_API_URL, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { tag_name?: string; assets?: ReleaseAsset[] } | null) => {
+        if (cancelled || !data || !Array.isArray(data.assets)) return;
+        const assets = data.assets;
+        const findExt = (ext: string) =>
+          assets.find((a) => a.name.toLowerCase().endsWith(ext))?.browser_download_url;
+
+        setRelease({
+          tag: data.tag_name ?? '',
+          windowsUrl: findExt('.exe'),
+          linuxAppImageUrl: findExt('.appimage'),
+          linuxDebUrl: findExt('.deb'),
+          macUrl: findExt('.dmg'),
+        });
+      })
+      .catch(() => {
+        // Silent fallback to releases/latest page
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const downloads = [
+    {
+      id: 'windows',
+      label: 'Windows (.exe)',
+      href: release?.windowsUrl ?? RELEASES_FALLBACK_URL,
+      direct: Boolean(release?.windowsUrl),
+      recommended: visitorOS === 'windows',
+    },
+    {
+      id: 'linux-appimage',
+      label: 'Linux (.AppImage)',
+      href: release?.linuxAppImageUrl ?? RELEASES_FALLBACK_URL,
+      direct: Boolean(release?.linuxAppImageUrl),
+      recommended: visitorOS === 'linux',
+    },
+    {
+      id: 'linux-deb',
+      label: 'Linux (.deb)',
+      href: release?.linuxDebUrl ?? RELEASES_FALLBACK_URL,
+      direct: Boolean(release?.linuxDebUrl),
+      recommended: false,
+    },
+    {
+      id: 'mac',
+      label: 'macOS (.dmg)',
+      href: release?.macUrl ?? RELEASES_FALLBACK_URL,
+      direct: Boolean(release?.macUrl),
+      recommended: visitorOS === 'mac',
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 font-arabic flex flex-col">
       {/* Navbar */}
@@ -142,31 +228,43 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       {/* Desktop Downloads */}
       <section id="downloads" className="max-w-6xl mx-auto px-6 py-14 w-full">
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-5">
-          <h2 className="text-2xl font-bold">نسخة سطح المكتب (Electron)</h2>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            <h2 className="text-2xl font-bold">نسخة سطح المكتب (Electron)</h2>
+            {release?.tag && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-studio-yellow/15 text-studio-yellow border border-studio-yellow/40">
+                {release.tag}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-zinc-400 max-w-xl mx-auto">
             تعمل أوفلاين وتزامن تلقائياً مع نسخة الويب وفريق العمل. اختر نظام التشغيل الخاص بك
-            للتحميل مباشرة من GitHub Releases:
+            للتحميل المباشر من أحدث إصدار على GitHub Releases:
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
-            {[
-              { label: 'Windows (.exe)', href: 'https://github.com/rokakapo/story-studio/releases/latest' },
-              { label: 'Linux (.AppImage / .deb)', href: 'https://github.com/rokakapo/story-studio/releases/latest' },
-              { label: 'macOS (.dmg)', href: 'https://github.com/rokakapo/story-studio/releases/latest' },
-            ].map((item) => (
+            {downloads.map((item) => (
               <a
-                key={item.label}
+                key={item.id}
                 href={item.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-5 py-2.5 rounded-xl border border-zinc-700 hover:border-studio-yellow bg-zinc-950 text-sm font-semibold text-zinc-200 hover:text-white flex items-center gap-2 transition"
+                className={`px-5 py-2.5 rounded-xl border text-sm font-semibold flex items-center gap-2 transition ${
+                  item.recommended
+                    ? 'border-studio-yellow bg-studio-yellow text-zinc-950 hover:bg-studio-yellow-hover'
+                    : 'border-zinc-700 hover:border-studio-yellow bg-zinc-950 text-zinc-200 hover:text-white'
+                }`}
               >
-                <Download className="w-4 h-4 text-studio-yellow" />
-                {item.label}
+                <Download
+                  className={`w-4 h-4 ${item.recommended ? 'text-zinc-950' : 'text-studio-yellow'}`}
+                />
+                <span>{item.label}</span>
+                {item.recommended && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/15">لجهازك</span>
+                )}
               </a>
             ))}
           </div>
           <p className="text-[11px] text-zinc-500">
-            تُبنى نسخ التثبيت تلقائياً عبر GitHub Actions عند نشر أي إصدار جديد على{' '}
+            تُبنى نسخ التثبيت وتُحدّث روابطها تلقائياً عند نشر أي إصدار جديد على{' '}
             <a
               href="https://github.com/rokakapo/story-studio/releases"
               target="_blank"
