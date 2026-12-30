@@ -33,6 +33,7 @@ import { AuthModal } from './components/AuthModal';
 import { WebLanding } from './components/WebLanding';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { UpdateBanner } from './components/UpdateBanner';
+import { LangToggle, useI18n } from './lib/i18n';
 
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
   { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
@@ -44,6 +45,7 @@ const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.Reac
 ];
 
 export default function App() {
+  const { t, isRTL } = useI18n();
   const [db, setDb] = useState<StudioDatabase | null>(null);
   const [activeTab, setActiveTab] = useState<StudioTab>('scenes');
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -150,10 +152,14 @@ export default function App() {
           setIsSyncing(true);
           const res = await syncProjectToCloud(workerUrl, auth.accessToken, proj);
           dirtyProjectIdsRef.current.delete(id);
-          setSyncMessage(`تم الحفظ السحابي (v${res.version})`);
+          setSyncMessage(
+            t(`تم الحفظ السحابي (v${res.version})`, `Cloud saved (v${res.version})`)
+          );
           window.setTimeout(() => setSyncMessage(''), 2500);
         } catch (err) {
-          setSyncMessage(err instanceof Error ? err.message : 'تعذرت المزامنة السحابية');
+          setSyncMessage(
+            err instanceof Error ? err.message : t('تعذرت المزامنة السحابية', 'Cloud sync failed')
+          );
         } finally {
           setIsSyncing(false);
         }
@@ -189,7 +195,9 @@ export default function App() {
               : prev
           );
           setSyncMessage(
-            event.by ? `تحديث مباشر من ${event.by}` : 'تم تحديث المشروع لحظياً'
+            event.by
+              ? t(`تحديث مباشر من ${event.by}`, `Live update from ${event.by}`)
+              : t('تم تحديث المشروع لحظياً', 'Project updated in real time')
           );
           window.setTimeout(() => setSyncMessage(''), 2500);
         } catch {
@@ -202,7 +210,7 @@ export default function App() {
   if (!db) {
     return (
       <div className="h-full flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
-        جاري تحميل استوديو المشاريع...
+        {t('جاري تحميل استوديو المشاريع...', 'Loading Story Studio...')}
       </div>
     );
   }
@@ -305,7 +313,7 @@ export default function App() {
 
     setDb((prev) => (prev ? { ...prev, auth } : prev));
     setIsSyncing(true);
-    setSyncMessage('جاري جلب مشاريعك من السحابة...');
+    setSyncMessage(t('جاري جلب مشاريعك من السحابة...', 'Loading your projects...'));
     try {
       const cloudProjects = await fetchCloudProjects(db.cloudflare.workerUrl, auth.accessToken);
       setDb((prev) =>
@@ -320,12 +328,14 @@ export default function App() {
       );
       setSyncMessage(
         cloudProjects.length > 0
-          ? `تم تحميل ${cloudProjects.length} مشروع`
-          : 'حسابك جاهز — ابدأ بإنشاء أول مشروع'
+          ? t(`تم تحميل ${cloudProjects.length} مشروع`, `Loaded ${cloudProjects.length} project(s)`)
+          : t('حسابك جاهز — ابدأ بإنشاء أول مشروع', 'Account ready — create your first project')
       );
       window.setTimeout(() => setSyncMessage(''), 3500);
     } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : 'تعذر جلب المشاريع السحابية');
+      setSyncMessage(
+        err instanceof Error ? err.message : t('تعذر جلب المشاريع السحابية', 'Failed to load projects')
+      );
     } finally {
       setIsSyncing(false);
     }
@@ -345,10 +355,10 @@ export default function App() {
         db.auth.accessToken,
         activeProject
       );
-      setSyncMessage(`تمت المزامنة (v${res.version})`);
+      setSyncMessage(t(`تمت المزامنة (v${res.version})`, `Synced (v${res.version})`));
       window.setTimeout(() => setSyncMessage(''), 3000);
     } catch (err) {
-      setSyncMessage(err instanceof Error ? err.message : 'فشلت المزامنة');
+      setSyncMessage(err instanceof Error ? err.message : t('فشلت المزامنة', 'Sync failed'));
     } finally {
       setIsSyncing(false);
     }
@@ -377,9 +387,12 @@ export default function App() {
             <WifiOff className="w-8 h-8" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-xl font-bold">لا يوجد اتصال بالإنترنت</h2>
+            <h2 className="text-xl font-bold">{t('لا يوجد اتصال بالإنترنت', 'No Internet Connection')}</h2>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              يتطلب ستوري ستوديو اتصالاً نشطاً بالإنترنت لمزامنة المشاريع والفريق بشكل فوري ومنع أي تضارب في البيانات.
+              {t(
+                'يتطلب ستوري ستوديو اتصالاً نشطاً بالإنترنت لمزامنة المشاريع والفريق بشكل فوري ومنع أي تضارب في البيانات.',
+                'Story Studio requires an active internet connection to keep your projects and team synced without conflicts.'
+              )}
             </p>
           </div>
           <button
@@ -388,7 +401,7 @@ export default function App() {
             className="w-full py-2.5 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center justify-center gap-2 transition"
           >
             <RefreshCw className="w-4 h-4" />
-            إعادة المحاولة
+            {t('إعادة المحاولة', 'Retry')}
           </button>
         </div>
       </div>
@@ -473,8 +486,14 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSidebarOpen((v) => !v)}
-              title={sidebarOpen ? 'إخفاء القائمة الجانبية' : 'إظهار القائمة الجانبية'}
-              className="absolute top-4 right-4 p-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 transition"
+              title={
+                sidebarOpen
+                  ? t('إخفاء القائمة الجانبية', 'Hide sidebar')
+                  : t('إظهار القائمة الجانبية', 'Show sidebar')
+              }
+              className={`absolute top-4 p-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 transition ${
+                isRTL ? 'right-4' : 'left-4'
+              }`}
             >
               {sidebarOpen ? (
                 <PanelRightClose className="w-4 h-4" />
@@ -486,10 +505,15 @@ export default function App() {
               <FolderPlus className="w-8 h-8" />
             </div>
             <h2 className="text-2xl font-bold">
-              {db.auth ? `أهلاً ${db.auth.user.name}، حسابك جاهز!` : 'لا توجد مشاريع بعد'}
+              {db.auth
+                ? t(`أهلاً ${db.auth.user.name}، حسابك جاهز!`, `Welcome ${db.auth.user.name}, your account is ready!`)
+                : t('لا توجد مشاريع بعد', 'No projects yet')}
             </h2>
             <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md leading-relaxed">
-              لا توجد مشاريع محفوظة في حسابك السحابي حالياً. أنشئ أول مشروع فيلم لك للبدء في بناء الفكرة والشخصيات والكاركتر شيت والمشاهد والستوري بورد.
+              {t(
+                'لا توجد مشاريع محفوظة في حسابك السحابي حالياً. أنشئ أول مشروع فيلم لك للبدء في بناء الفكرة والشخصيات والكاركتر شيت والمشاهد والستوري بورد.',
+                'No projects are saved in your cloud account yet. Create your first film project to start building your idea, character sheets, scenes, and storyboard.'
+              )}
             </p>
             {showNewProjectInput ? (
               <form
@@ -509,7 +533,7 @@ export default function App() {
                   required
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
-                  placeholder="اكتب اسم المشروع أو الفيلم..."
+                  placeholder={t('اكتب اسم المشروع أو الفيلم...', 'Enter project or film title...')}
                   className="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-sm text-center focus:outline-none focus:border-studio-yellow"
                 />
                 <div className="flex gap-2">
@@ -517,7 +541,7 @@ export default function App() {
                     type="submit"
                     className="flex-1 py-2.5 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm transition"
                   >
-                    إنشاء المشروع
+                    {t('إنشاء المشروع', 'Create Project')}
                   </button>
                   <button
                     type="button"
@@ -527,7 +551,7 @@ export default function App() {
                     }}
                     className="flex-1 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 text-sm font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-900 transition"
                   >
-                    إلغاء
+                    {t('إلغاء', 'Cancel')}
                   </button>
                 </div>
               </form>
@@ -538,7 +562,7 @@ export default function App() {
                 className="px-6 py-3 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center gap-2 transition"
               >
                 <FolderPlus className="w-4 h-4" />
-                إنشاء أول مشروع فيلم
+                {t('إنشاء أول مشروع فيلم', 'Create First Film Project')}
               </button>
             )}
           </div>
@@ -551,7 +575,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSidebarOpen((v) => !v)}
-                title={sidebarOpen ? 'إخفاء القائمة الجانبية' : 'إظهار القائمة الجانبية'}
+                title={
+                  sidebarOpen
+                    ? t('إخفاء القائمة الجانبية', 'Hide sidebar')
+                    : t('إظهار القائمة الجانبية', 'Show sidebar')
+                }
                 className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-studio-yellow text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition shrink-0"
               >
                 {sidebarOpen ? (
@@ -570,12 +598,14 @@ export default function App() {
               </span>
             </div>
 
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex items-center gap-2.5 text-xs">
               {syncMessage && (
                 <span className="text-amber-500 dark:text-studio-yellow font-semibold">
                   {syncMessage}
                 </span>
               )}
+
+              <LangToggle />
 
               <button
                 type="button"
@@ -584,7 +614,9 @@ export default function App() {
                 className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
               >
                 <CloudUpload className="w-3.5 h-3.5 text-orange-400" />
-                {isSyncing ? 'جاري الرفع...' : db.auth ? 'مزامنة سحابية' : 'تسجيل الدخول للمزامنة'}
+                {isSyncing
+                  ? t('جاري الرفع...', 'Syncing...')
+                  : t('مزامنة سحابية', 'Cloud Sync')}
               </button>
 
               <span
@@ -593,7 +625,7 @@ export default function App() {
                 }`}
               >
                 <Check className="w-3.5 h-3.5" />
-                {savedIndicator ? 'تم الحفظ' : 'حفظ تلقائي'}
+                {savedIndicator ? t('تم الحفظ', 'Saved') : t('حفظ تلقائي', 'Auto-save')}
               </span>
             </div>
           </div>
@@ -622,7 +654,20 @@ export default function App() {
                     {tab.step}
                   </span>
                   {tab.icon}
-                  {tab.label}
+                  {t(
+                    tab.label,
+                    tab.id === 'idea'
+                      ? 'Idea'
+                      : tab.id === 'characters'
+                        ? 'Characters'
+                        : tab.id === 'scenes'
+                          ? 'Scenes & Action'
+                          : tab.id === 'storyboard'
+                            ? 'Storyboard'
+                            : tab.id === 'team'
+                              ? 'Team'
+                              : 'Files'
+                  )}
                 </button>
               );
             })}

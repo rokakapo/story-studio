@@ -12,6 +12,7 @@ import {
   ScrollText,
   Users2,
 } from 'lucide-react';
+import { LangToggle, useI18n } from '../lib/i18n';
 
 interface WebLandingProps {
   onOpenAuth: () => void;
@@ -43,48 +44,67 @@ function detectVisitorOS(): 'windows' | 'linux' | 'mac' | null {
   return null;
 }
 
-const STAGES = [
-  {
-    step: '01',
-    title: 'الفكرة والخطاف الافتتاحي (Hook)',
-    desc: 'صياغة الـ Logline والنغمة البصرية وأبعاد الكادر مع خانة مخصصة لأول 15 ثانية تجذب المشاهد.',
-    icon: <Flame className="w-5 h-5 text-orange-400" />,
-  },
-  {
-    step: '02',
-    title: 'الشخصيات والكاركتر شيت',
-    desc: 'لوحة مرجعية كاملة: Hero Image، زوايا الجسم، الرأس، التعبيرات، الوضعيات، الألوان والخامات.',
-    icon: <LayoutTemplate className="w-5 h-5 text-sky-400" />,
-  },
-  {
-    step: '03',
-    title: 'تفكيك المشاهد والحركة',
-    desc: 'ترتيب المشاهد وربط الشخصيات والموقع والإضاءة والحوار والإكسسوارات بوضوح تام.',
-    icon: <ScrollText className="w-5 h-5 text-studio-yellow" />,
-  },
-  {
-    step: '04',
-    title: 'الستوري بورد والـ Animatic',
-    desc: 'بطاقات بصرية وجدول Shot List مع معاينة متحركة بالتسلسل الزمني قبل يوم التصوير.',
-    icon: <Camera className="w-5 h-5 text-emerald-400" />,
-  },
-  {
-    step: '05',
-    title: 'فريق العمل والصلاحيات',
-    desc: 'أدوار محددة (مخرج، كاتب، منتج، مدير تصوير، رسام ستوري بورد، مشاهد) مع مزامنة فورية.',
-    icon: <Users2 className="w-5 h-5 text-rose-400" />,
-  },
-  {
-    step: '06',
-    title: 'الملفات السحابية',
-    desc: 'تخزين آمن للنصوص والمراجع الصوتية والبصرية متزامن لحظياً بين الويب والديسكتوب.',
-    icon: <FolderOpen className="w-5 h-5 text-purple-400" />,
-  },
-];
-
 export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
+  const { t } = useI18n();
   const [release, setRelease] = useState<LatestReleaseInfo | null>(null);
   const visitorOS = detectVisitorOS();
+
+  const stages = [
+    {
+      step: '01',
+      title: t('الفكرة والخطاف الافتتاحي (Hook)', 'Idea & Opening Hook'),
+      desc: t(
+        'صياغة الـ Logline والنغمة البصرية وأبعاد الكادر مع خانة مخصصة لأول 15 ثانية تجذب المشاهد.',
+        'Craft your logline, visual tone, aspect ratio, and a dedicated opening hook for the first 15 seconds.'
+      ),
+      icon: <Flame className="w-5 h-5 text-orange-400" />,
+    },
+    {
+      step: '02',
+      title: t('الشخصيات والكاركتر شيت', 'Characters & Character Sheet'),
+      desc: t(
+        'لوحة مرجعية كاملة: Hero Image، زوايا الجسم، الرأس، التعبيرات، الوضعيات، الألوان والخامات.',
+        'Complete visual reference sheet: hero image, full-body turnaround, head details, expressions, poses, colors & materials.'
+      ),
+      icon: <LayoutTemplate className="w-5 h-5 text-sky-400" />,
+    },
+    {
+      step: '03',
+      title: t('تفكيك المشاهد والحركة', 'Scene Breakdown & Action'),
+      desc: t(
+        'ترتيب المشاهد وربط الشخصيات والموقع والإضاءة والحوار والإكسسوارات بوضوح تام.',
+        'Organize scenes with locations, lighting, blocking, dialogue, props, and linked characters.'
+      ),
+      icon: <ScrollText className="w-5 h-5 text-studio-yellow" />,
+    },
+    {
+      step: '04',
+      title: t('الستوري بورد والـ Animatic', 'Storyboard & Animatic'),
+      desc: t(
+        'بطاقات بصرية وجدول Shot List مع معاينة متحركة بالتسلسل الزمني قبل يوم التصوير.',
+        'Visual shot cards, structured shot list table, and timed animatic playback before shoot day.'
+      ),
+      icon: <Camera className="w-5 h-5 text-emerald-400" />,
+    },
+    {
+      step: '05',
+      title: t('فريق العمل والصلاحيات', 'Team & Role Permissions'),
+      desc: t(
+        'أدوار محددة (مخرج، كاتب، منتج، مدير تصوير، رسام ستوري بورد، مشاهد) مع مزامنة فورية.',
+        'Modern production roles including AI Video, Prompt Engineering, Motion Graphics, VFX, and invite links.'
+      ),
+      icon: <Users2 className="w-5 h-5 text-rose-400" />,
+    },
+    {
+      step: '06',
+      title: t('الملفات السحابية', 'Cloud Project Files'),
+      desc: t(
+        'تخزين آمن للنصوص والمراجع الصوتية والبصرية متزامن لحظياً بين الويب والديسكتوب.',
+        'Organized asset library for scripts, references, audio, and videos synced seamlessly across devices.'
+      ),
+      icon: <FolderOpen className="w-5 h-5 text-purple-400" />,
+    },
+  ];
 
   useEffect(() => {
     let cancelled = false;
@@ -117,28 +137,24 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       id: 'windows',
       label: 'Windows (.exe)',
       href: release?.windowsUrl ?? RELEASES_FALLBACK_URL,
-      direct: Boolean(release?.windowsUrl),
       recommended: visitorOS === 'windows',
     },
     {
       id: 'linux-appimage',
       label: 'Linux (.AppImage)',
       href: release?.linuxAppImageUrl ?? RELEASES_FALLBACK_URL,
-      direct: Boolean(release?.linuxAppImageUrl),
       recommended: visitorOS === 'linux',
     },
     {
       id: 'linux-deb',
       label: 'Linux (.deb)',
       href: release?.linuxDebUrl ?? RELEASES_FALLBACK_URL,
-      direct: Boolean(release?.linuxDebUrl),
       recommended: false,
     },
     {
       id: 'mac',
       label: 'macOS (.dmg)',
       href: release?.macUrl ?? RELEASES_FALLBACK_URL,
-      direct: Boolean(release?.macUrl),
       recommended: visitorOS === 'mac',
     },
   ];
@@ -153,19 +169,26 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
               <Film className="w-5 h-5" />
             </div>
             <div>
-              <div className="font-bold text-base leading-tight">ستوري ستوديو</div>
-              <div className="text-[11px] text-zinc-400">منصة تطوير وإنتاج الأفلام</div>
+              <div className="font-bold text-base leading-tight">
+                {t('ستوري ستوديو', 'Story Studio')}
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                {t('منصة تطوير وإنتاج الأفلام', 'Film Pre-Production Studio')}
+              </div>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center gap-2 transition"
-          >
-            <LogIn className="w-4 h-4" />
-            دخول للاستوديو
-          </button>
+          <div className="flex items-center gap-2.5">
+            <LangToggle className="text-zinc-200 border-zinc-700" />
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center gap-2 transition"
+            >
+              <LogIn className="w-4 h-4" />
+              {t('دخول للاستوديو', 'Sign In')}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -173,17 +196,25 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 text-center space-y-6">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 text-xs font-semibold">
           <Cloud className="w-3.5 h-3.5" />
-          مزامنة لحظية بين تطبيق سطح المكتب والويب
+          {t(
+            'مزامنة لحظية بين تطبيق سطح المكتب والويب',
+            'Realtime sync between Desktop & Web'
+          )}
         </div>
 
         <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.25] max-w-3xl mx-auto">
-          طوّر فيلمك من <span className="text-studio-yellow">الفكرة</span> إلى{' '}
-          <span className="text-studio-yellow">الستوري بورد</span> في مكان واحد
+          {t('طوّر فيلمك من ', 'Develop your film from ')}
+          <span className="text-studio-yellow">{t('الفكرة', 'Idea')}</span>
+          {t(' إلى ', ' to ')}
+          <span className="text-studio-yellow">{t('الستوري بورد', 'Storyboard')}</span>
+          {t(' في مكان واحد', ' in one studio')}
         </h1>
 
         <p className="text-zinc-400 text-base sm:text-lg max-w-2xl mx-auto leading-relaxed">
-          بيئة عربية متكاملة للمخرجين والكتّاب وفرق الإنتاج. اعمل على تطبيق الديسكتوب أوفلاين
-          وتابع كل تعديل فورياً من المتصفح مع فريقك على نفس الحساب.
+          {t(
+            'بيئة متكاملة للمخرجين والكتّاب وفرق الإنتاج. اعمل بسلاسة على تطبيق سطح المكتب وتابع كل تعديل فورياً من المتصفح مع فريقك على نفس الحساب.',
+            'An all-in-one workspace for directors, writers, and production crews. Collaborate in real time across Desktop and Web on the same account.'
+          )}
         </p>
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -193,7 +224,7 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
             className="px-7 py-3.5 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center gap-2 transition shadow-lg shadow-yellow-500/10"
           >
             <Monitor className="w-4 h-4" />
-            افتح الاستوديو على الويب
+            {t('افتح الاستوديو على الويب', 'Open Web Studio')}
           </button>
 
           <a
@@ -201,14 +232,14 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
             className="px-6 py-3.5 rounded-xl border border-zinc-700 hover:border-zinc-500 text-zinc-200 font-semibold text-sm flex items-center gap-2 transition"
           >
             <Download className="w-4 h-4" />
-            تحميل تطبيق الديسكتوب
+            {t('تحميل تطبيق سطح المكتب', 'Download Desktop App')}
           </a>
         </div>
       </section>
 
       {/* Workflow Grid */}
       <section className="max-w-6xl mx-auto px-6 py-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {STAGES.map((stage) => (
+        {stages.map((stage) => (
           <div
             key={stage.step}
             className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-5 space-y-2.5 hover:border-zinc-700 transition"
@@ -229,7 +260,7 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       <section id="downloads" className="max-w-6xl mx-auto px-6 py-14 w-full">
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-8 text-center space-y-5">
           <div className="flex items-center justify-center gap-2 flex-wrap">
-            <h2 className="text-2xl font-bold">نسخة سطح المكتب</h2>
+            <h2 className="text-2xl font-bold">{t('نسخة سطح المكتب', 'Desktop App')}</h2>
             {release?.tag && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-studio-yellow/15 text-studio-yellow border border-studio-yellow/40">
                 {release.tag}
@@ -237,8 +268,10 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
             )}
           </div>
           <p className="text-sm text-zinc-400 max-w-xl mx-auto">
-            تعمل أوفلاين وتزامن تلقائياً مع نسخة الويب وفريق العمل. اختر نظام التشغيل الخاص بك
-            للتحميل المباشر من أحدث إصدار على GitHub Releases:
+            {t(
+              'متزامنة تلقائياً مع نسخة الويب وفريق العمل. اختر نظام التشغيل الخاص بك للتحميل المباشر من أحدث إصدار:',
+              'Synced automatically with Web and your team. Pick your operating system for direct download:'
+            )}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3">
             {downloads.map((item) => (
@@ -258,13 +291,18 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
                 />
                 <span>{item.label}</span>
                 {item.recommended && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/15">لجهازك</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/15">
+                    {t('لجهازك', 'Your OS')}
+                  </span>
                 )}
               </a>
             ))}
           </div>
           <p className="text-[11px] text-zinc-500">
-            تُبنى نسخ التثبيت وتُحدّث روابطها تلقائياً عند نشر أي إصدار جديد على{' '}
+            {t(
+              'تُبنى نسخ التثبيت وتُحدّث روابطها تلقائياً مع كل إصدار جديد على',
+              'Installers are built and updated automatically on every release via'
+            )}{' '}
             <a
               href="https://github.com/rokakapo/story-studio/releases"
               target="_blank"
@@ -279,7 +317,10 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       </section>
 
       <footer className="mt-auto border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ستوري ستوديو — جميع الحقوق محفوظة © 2026
+        {t(
+          'ستوري ستوديو — جميع الحقوق محفوظة © 2026',
+          'Story Studio — All rights reserved © 2026'
+        )}
       </footer>
     </div>
   );
