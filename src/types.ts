@@ -202,7 +202,14 @@ declare global {
       saveData: (payload: StudioDatabase) => Promise<{ ok: boolean; path: string }>;
       pickFiles: () => Promise<Array<{ name: string; localPath: string; size: number; ext: string }>>;
       getAppInfo: () => Promise<{ version: string; platform: string; arch: string; userDataPath: string }>;
-      checkForUpdates?: () => Promise<{ ok: boolean }>;
+      checkForUpdates?: () => Promise<{
+        ok: boolean;
+        reason?: string;
+        hasUpdate?: boolean;
+        currentVersion?: string;
+        latestVersion?: string;
+        message?: string;
+      }>;
       downloadUpdate?: () => Promise<{ ok: boolean }>;
       installUpdate?: () => Promise<{ ok: boolean }>;
       onUpdateStatus?: (cb: (status: UpdateStatusPayload) => void) => () => void;

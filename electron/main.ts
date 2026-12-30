@@ -146,9 +146,22 @@ app.whenReady().then(() => {
 });
 
 ipcMain.handle('studio:checkForUpdates', async () => {
-  if (!app.isPackaged) return { ok: false, reason: 'dev' };
-  await autoUpdater.checkForUpdates();
-  return { ok: true };
+  if (!app.isPackaged) {
+    return { ok: false, reason: 'dev', currentVersion: app.getVersion() };
+  }
+  try {
+    const res = await autoUpdater.checkForUpdates();
+    const latest = res?.updateInfo?.version ?? app.getVersion();
+    const hasUpdate = latest !== app.getVersion();
+    return { ok: true, hasUpdate, currentVersion: app.getVersion(), latestVersion: latest };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: 'error',
+      message: err instanceof Error ? err.message : 'تعذر التحقق من التحديثات',
+      currentVersion: app.getVersion(),
+    };
+  }
 });
 
 ipcMain.handle('studio:downloadUpdate', async () => {

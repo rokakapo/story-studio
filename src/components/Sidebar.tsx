@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Archive,
   Film,
   FolderPlus,
   LogIn,
   Moon,
+  RefreshCw,
   Search,
   Sun,
   Trash2,
@@ -40,6 +41,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [appVersion, setAppVersion] = useState<string>('');
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState('');
+
+  useEffect(() => {
+    if (!window.studioAPI?.getAppInfo) return;
+    window.studioAPI
+      .getAppInfo()
+      .then((info) => setAppVersion(info.version))
+      .catch(() => undefined);
+  }, []);
+
+  const handleCheckUpdates = async () => {
+    if (!window.studioAPI?.checkForUpdates) return;
+    setCheckingUpdate(true);
+    setUpdateMsg('');
+    try {
+      const res = await window.studioAPI.checkForUpdates();
+      if (!res.ok) {
+        setUpdateMsg(res.reason === 'dev' ? 'وضع التطوير' : 'تعذر الفحص');
+      } else if (res.hasUpdate) {
+        setUpdateMsg(`متوفر v${res.latestVersion}`);
+      } else {
+        setUpdateMsg('أنت على أحدث إصدار');
+      }
+      window.setTimeout(() => setUpdateMsg(''), 3500);
+    } catch {
+      setUpdateMsg('تعذر الفحص');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const visibleProjects = projects.filter((p) => {
     const matchesArchive = showArchived ? p.archived : !p.archived;
@@ -221,6 +254,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {darkMode ? <Sun className="w-4 h-4 text-studio-yellow" /> : <Moon className="w-4 h-4" />}
           {darkMode ? 'الوضع النهاري' : 'الوضع الليلي'}
         </button>
+
+        {window.studioAPI && (
+          <div className="pt-1.5 mt-1 border-t border-zinc-800/70 space-y-1">
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={handleCheckUpdates}
+              className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between transition text-zinc-300 disabled:opacity-50"
+            >
+              <span className="flex items-center gap-2 text-xs">
+                <RefreshCw className={`w-3.5 h-3.5 text-studio-yellow ${checkingUpdate ? 'animate-spin' : ''}`} />
+                {checkingUpdate ? 'جاري التحقق...' : 'تحقق من التحديثات'}
+              </span>
+              {appVersion && (
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
+                  v{appVersion}
+                </span>
+              )}
+            </button>
+            {updateMsg && (
+              <div className="text-[11px] text-center text-emerald-400 px-2">
+                {updateMsg}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );
