@@ -7,10 +7,12 @@ import {
   FolderPlus,
   PanelRightClose,
   PanelRightOpen,
+  RefreshCw,
   ScrollText,
   Sparkles,
   Users,
   Users2,
+  WifiOff,
 } from 'lucide-react';
 import {
   AuthSession,
@@ -55,7 +57,43 @@ export default function App() {
   const [savedIndicator, setSavedIndicator] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string>('');
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
   const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Refresh latest projects from the cloud whenever connectivity returns
+  useEffect(() => {
+    if (!isOnline || !db?.auth?.accessToken || !db?.cloudflare?.workerUrl) return;
+    fetchCloudProjects(db.cloudflare.workerUrl, db.auth.accessToken)
+      .then((cloudProjects) => {
+        setDb((prev) =>
+          prev
+            ? {
+                ...prev,
+                projects: cloudProjects,
+                activeProjectId:
+                  prev.activeProjectId && cloudProjects.some((p) => p.id === prev.activeProjectId)
+                    ? prev.activeProjectId
+                    : cloudProjects[0]?.id ?? '',
+              }
+            : prev
+        );
+      })
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline]);
 
   useEffect(() => {
     void loadDatabase().then(async (loaded) => {
@@ -331,6 +369,32 @@ export default function App() {
     setDb((prev) => (prev ? { ...prev, activeProjectId: projectId } : prev));
   };
 
+  if (!isOnline) {
+    return (
+      <div className="h-screen w-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 text-center space-y-5 shadow-2xl">
+          <div className="w-16 h-16 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center mx-auto">
+            <WifiOff className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold">لا يوجد اتصال بالإنترنت</h2>
+            <p className="text-sm text-zinc-400 leading-relaxed">
+              يتطلب ستوري ستوديو اتصالاً نشطاً بالإنترنت لمزامنة المشاريع والفريق بشكل فوري ومنع أي تضارب في البيانات.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsOnline(navigator.onLine)}
+            className="w-full py-2.5 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center justify-center gap-2 transition"
+          >
+            <RefreshCw className="w-4 h-4" />
+            إعادة المحاولة
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Strict auth gate on BOTH Web and Desktop:
   // Unauthenticated users never see any workspace, sidebar, or project data.
   if (!db.auth) {
@@ -529,7 +593,7 @@ export default function App() {
                 }`}
               >
                 <Check className="w-3.5 h-3.5" />
-                {savedIndicator ? 'تم الحفظ محلياً' : 'حفظ تلقائي'}
+                {savedIndicator ? 'تم الحفظ' : 'حفظ تلقائي'}
               </span>
             </div>
           </div>
