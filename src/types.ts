@@ -122,6 +122,7 @@ export interface TeamMember {
   status: 'نشط' | 'مدعو';
   color: string;
   permissions: string;
+  inviteUrl?: string;
 }
 
 export interface ProjectFile {

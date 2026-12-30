@@ -29,6 +29,7 @@ import { TeamSection } from './components/TeamSection';
 import { FilesSection } from './components/FilesSection';
 import { AuthModal } from './components/AuthModal';
 import { WebLanding } from './components/WebLanding';
+import { InviteAcceptModal } from './components/InviteAcceptModal';
 
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
   { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
@@ -44,6 +45,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<StudioTab>('scenes');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('invite');
+  });
   const [showNewProjectInput, setShowNewProjectInput] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [savedIndicator, setSavedIndicator] = useState(false);
@@ -299,6 +304,21 @@ export default function App() {
     }
   };
 
+  const clearInviteFromUrl = () => {
+    setPendingInviteToken(null);
+    if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('invite');
+      window.history.replaceState({}, '', url.pathname + (url.search ? url.search : ''));
+    }
+  };
+
+  const handleInviteAccepted = async (auth: AuthSession, projectId: string) => {
+    clearInviteFromUrl();
+    await updateAuth(auth);
+    setDb((prev) => (prev ? { ...prev, activeProjectId: projectId } : prev));
+  };
+
   // On Web, show the dark cinema landing page until the user signs in
   if (!window.studioAPI && !db.auth) {
     return (
@@ -310,6 +330,14 @@ export default function App() {
             session={db.auth}
             onSessionChange={updateAuth}
             onClose={() => setShowAuthModal(false)}
+          />
+        )}
+        {pendingInviteToken && (
+          <InviteAcceptModal
+            workerUrl={db.cloudflare.workerUrl}
+            inviteToken={pendingInviteToken}
+            onAccepted={handleInviteAccepted}
+            onClose={clearInviteFromUrl}
           />
         )}
       </>
@@ -538,8 +566,12 @@ export default function App() {
 
           {activeTab === 'team' && (
             <TeamSection
+              project={activeProject}
               team={activeProject.team}
+              auth={db.auth}
+              workerUrl={db.cloudflare.workerUrl}
               onChange={(team) => updateProject({ team })}
+              onRequireAuth={() => setShowAuthModal(true)}
             />
           )}
 
@@ -561,6 +593,15 @@ export default function App() {
           session={db.auth}
           onSessionChange={updateAuth}
           onClose={() => setShowAuthModal(false)}
+        />
+      )}
+
+      {pendingInviteToken && (
+        <InviteAcceptModal
+          workerUrl={db.cloudflare.workerUrl}
+          inviteToken={pendingInviteToken}
+          onAccepted={handleInviteAccepted}
+          onClose={clearInviteFromUrl}
         />
       )}
     </div>

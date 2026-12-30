@@ -141,6 +141,67 @@ export async function assignCloudMemberRole(
   );
 }
 
+export interface InvitationCreateResult {
+  ok: boolean;
+  id: string;
+  token: string;
+  inviteUrl: string;
+  name: string;
+  email: string;
+  role: string;
+  expiresAt: string;
+}
+
+export async function createProjectInvitation(
+  baseUrl: string,
+  token: string,
+  projectId: string,
+  payload: { name: string; email: string; role: string }
+): Promise<InvitationCreateResult> {
+  return request<InvitationCreateResult>(
+    baseUrl,
+    `/api/projects/${encodeURIComponent(projectId)}/invitations`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    token
+  );
+}
+
+export interface InvitationPreview {
+  name: string;
+  email: string;
+  role: string;
+  projectTitle: string;
+  expiresAt: string;
+}
+
+export async function previewInvitation(
+  baseUrl: string,
+  inviteToken: string
+): Promise<InvitationPreview> {
+  const res = await request<{ invitation: InvitationPreview }>(
+    baseUrl,
+    `/api/auth/invite/${encodeURIComponent(inviteToken)}`
+  );
+  return res.invitation;
+}
+
+export async function acceptInvitation(
+  baseUrl: string,
+  payload: { token: string; name: string; password: string }
+): Promise<AuthSession & { projectId: string }> {
+  return request<AuthSession & { projectId: string }>(
+    baseUrl,
+    '/api/auth/accept-invite',
+    {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, deviceLabel: 'Story Studio Web' }),
+    }
+  );
+}
+
 /**
  * Opens a realtime WebSocket connection to the project's Cloudflare Durable Object room.
  * Whenever Desktop or Web updates the project, all other connected devices receive

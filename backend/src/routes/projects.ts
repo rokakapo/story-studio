@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { AppVariables, Env, ProjectRole } from '../env';
-import { verifyJwt } from '../lib/crypto';
+import { verifyJwt, randomToken, sha256Hex } from '../lib/crypto';
 import { requireAuth } from '../middleware/auth';
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
@@ -268,4 +268,56 @@ projectRoutes.delete('/:id/members/:memberId', async (c) => {
     .bind(projectId, memberId)
     .run();
   return c.json({ ok: true });
+});
+
+// Create a referral/onboarding invitation link for a team member
+const inviteSchema = z.object({
+  name: z.string().min(2).max(80),
+  email: z.string().email().max(160),
+  role: ROLE_ENUM,
+});
+
+projectRoutes.post('/:id/invitations', async (c) => {
+  const user = c.get('user');
+  const projectId = c.req.param('id');
+  const myRole = await getMemberRole(c.env, projectId, user.id);
+  if (!myRole || !['owner', 'director', 'producer'].includes(myRole)) {
+    return c.json({ error: 'إنشاء روابط الدعوة متاح فقط للمالك أو المخرج أو المنتج' }, 403);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = inviteSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'تأكد من إدخال الاسم والبريد الإلكتروني والدور بشكل صحيح' }, 400);
+  }
+
+  const rawToken = randomToken(24);
+  const tokenHash = await sha256Hex(rawToken);
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 1000 * 60 * 60 * 24 * 7).toISOString(); // 7 days
+  const email = parsed.data.email.trim().toLowerCase();
+
+  await c.env.DB.prepare(
+    `INSERT INTO invitations (id, project_id, name, email, role, token_hash, invited_by, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  )
+    .bind(id, projectId, parsed.data.name.trim(), email, parsed.data.role, tokenHash, user.id, expiresAt, now.toISOString())
+    .run();
+
+  const inviteUrl = `https://story-studio-web.pages.dev/?invite=${encodeURIComponent(rawToken)}`;
+
+  return c.json(
+    {
+      ok: true,
+      id,
+      token: rawToken,
+      inviteUrl,
+      name: parsed.data.name.trim(),
+      email,
+      role: parsed.data.role,
+      expiresAt,
+    },
+    201
+  );
 });

@@ -188,3 +188,140 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.get('/me', requireAuth, (c) => {
   return c.json({ user: c.get('user') });
 });
+
+// Public: preview an invitation link before the invited user sets their password
+authRoutes.get('/invite/:token', async (c) => {
+  const token = c.req.param('token').trim();
+  if (!token) return c.json({ error: 'رابط الدعوة غير صالح' }, 400);
+  const hash = await sha256Hex(token);
+
+  const inv = await c.env.DB.prepare(
+    `SELECT i.id, i.name, i.email, i.role, i.expires_at, i.accepted_at, p.title as project_title
+     FROM invitations i
+     JOIN projects p ON p.id = i.project_id
+     WHERE i.token_hash = ?`
+  )
+    .bind(hash)
+    .first<{
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+      expires_at: string;
+      accepted_at: string | null;
+      project_title: string;
+    }>();
+
+  if (!inv) return c.json({ error: 'رابط الدعوة غير موجود أو غير صالح' }, 404);
+  if (inv.accepted_at) return c.json({ error: 'تم استخدام رابط الدعوة هذا بالفعل' }, 410);
+  if (new Date(inv.expires_at).getTime() < Date.now()) {
+    return c.json({ error: 'انتهت صلاحية رابط الدعوة' }, 410);
+  }
+
+  return c.json({
+    invitation: {
+      name: inv.name,
+      email: inv.email,
+      role: inv.role,
+      projectTitle: inv.project_title,
+      expiresAt: inv.expires_at,
+    },
+  });
+});
+
+// Public: invited user confirms their name, sets their own password, and joins the project
+const acceptInviteSchema = z.object({
+  token: z.string().min(10),
+  name: z.string().min(2).max(80),
+  password: z.string().min(8).max(128),
+  deviceLabel: z.string().max(80).optional(),
+});
+
+authRoutes.post('/accept-invite', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = acceptInviteSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: 'تأكد من الاسم وكلمة المرور (8 أحرف على الأقل)' }, 400);
+  }
+
+  const hash = await sha256Hex(parsed.data.token.trim());
+  const inv = await c.env.DB.prepare(
+    `SELECT id, project_id, email, role, expires_at, accepted_at
+     FROM invitations WHERE token_hash = ?`
+  )
+    .bind(hash)
+    .first<{
+      id: string;
+      project_id: string;
+      email: string;
+      role: string;
+      expires_at: string;
+      accepted_at: string | null;
+    }>();
+
+  if (!inv) return c.json({ error: 'رابط الدعوة غير صالح' }, 404);
+  if (inv.accepted_at) return c.json({ error: 'تم قبول هذه الدعوة مسبقاً — يرجى تسجيل الدخول' }, 409);
+  if (new Date(inv.expires_at).getTime() < Date.now()) {
+    return c.json({ error: 'انتهت صلاحية رابط الدعوة' }, 410);
+  }
+
+  const now = new Date().toISOString();
+  const cleanName = parsed.data.name.trim();
+  const email = inv.email.trim().toLowerCase();
+
+  const existingUser = await c.env.DB.prepare(
+    'SELECT id, name, email, system_role FROM users WHERE email = ?'
+  )
+    .bind(email)
+    .first<{ id: string; name: string; email: string; system_role: 'owner' | 'member' }>();
+
+  if (existingUser) {
+    // Attach the existing account to the project with the invited role, then ask them to sign in
+    // with their own password so an invite link can never bypass password auth for existing accounts.
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `INSERT INTO project_members (project_id, user_id, role, added_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role`
+      ).bind(inv.project_id, existingUser.id, inv.role, now),
+      c.env.DB.prepare('UPDATE invitations SET accepted_at = ? WHERE id = ?').bind(now, inv.id),
+    ]);
+    return c.json(
+      {
+        error: 'هذا البريد مسجل بالفعل — تمت إضافتك للمشروع، يرجى تسجيل الدخول بكلمة مرورك الحالية.',
+        alreadyRegistered: true,
+      },
+      409
+    );
+  }
+
+  const newId = crypto.randomUUID();
+  const passwordHash = await hashPassword(parsed.data.password);
+  await c.env.DB.prepare(
+    'INSERT INTO users (id, name, email, password_hash, system_role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+  )
+    .bind(newId, cleanName, email, passwordHash, 'member', now)
+    .run();
+  const user: { id: string; name: string; email: string; system_role: 'owner' | 'member' } = {
+    id: newId,
+    name: cleanName,
+    email,
+    system_role: 'member',
+  };
+
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO project_members (project_id, user_id, role, added_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role`
+    ).bind(inv.project_id, user.id, inv.role, now),
+    c.env.DB.prepare('UPDATE invitations SET accepted_at = ? WHERE id = ?').bind(now, inv.id),
+  ]);
+
+  const tokens = await issueTokens(c.env, user, parsed.data.deviceLabel);
+  return c.json({
+    user: { id: user.id, name: user.name, email: user.email, systemRole: user.system_role },
+    projectId: inv.project_id,
+    ...tokens,
+  });
+});
