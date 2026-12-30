@@ -1,0 +1,17 @@
+node_modules
+backend/node_modules
+.wrangler
+backend/.wrangler
+dist
+dist-electron
+release
+.DS_Store
+*.log
+.env
+.env.local
+
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+!.env.example

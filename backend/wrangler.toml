@@ -1,0 +1,21 @@
+name = "story-studio-api"
+main = "src/index.ts"
+compatibility_date = "2026-09-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "story-studio-db"
+database_id = "24560c7b-3a75-4510-8014-5c2a1cae96de"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "story-studio-assets"
+
+[[durable_objects.bindings]]
+name = "PROJECT_ROOM"
+class_name = "ProjectRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ProjectRoom"]

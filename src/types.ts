@@ -1,0 +1,189 @@
+export type StudioTab =
+  | 'idea'
+  | 'characters'
+  | 'scenes'
+  | 'storyboard'
+  | 'team'
+  | 'files';
+
+export type SettingType = 'داخلي' | 'خارجي' | 'داخلي/خارجي';
+export type TimeOfDay = 'نهار' | 'ليل' | 'مغيب' | 'فجر';
+export type SceneTag = 'هووك (Hook)' | 'مشهد عادي' | 'ذروة (Climax)' | 'خاتمة (Ending)';
+export type ShotType =
+  | 'لقطة عامة (Wide)'
+  | 'لقطة متوسطة (Medium)'
+  | 'لقطة قريبة (Close-Up)'
+  | 'لقطة مقربة جداً (ECU)'
+  | 'فوق الكتف (OTS)'
+  | 'زاوية منخفضة (Low Angle)'
+  | 'زاوية مرتفعة (High Angle)';
+
+export type CameraMovement =
+  | 'ثابتة (Static)'
+  | 'حركة أفقية (Pan)'
+  | 'حركة رأسية (Tilt)'
+  | 'تقدم/تراجع (Dolly)'
+  | 'تتبع (Tracking)'
+  | 'كاميرا محمولة (Handheld)'
+  | 'كرين/درون (Crane/Drone)';
+
+export type TeamRole =
+  | 'مخرج'
+  | 'كاتب سيناريو'
+  | 'منتج'
+  | 'مدير تصوير'
+  | 'رسام ستوري بورد'
+  | 'مونتير'
+  | 'مشاهد';
+
+export type AssetCategory = 'نصوص' | 'مراجع صور' | 'صوت وموسيقى' | 'مستندات وإنتاج' | 'فيديو';
+
+export interface IdeaData {
+  logline: string;
+  hook?: string;
+  genre: string;
+  tone: string;
+  synopsis: string;
+  aspectRatio: '16:9' | '2.39:1' | '4:3' | '9:16';
+  targetDuration: string;
+  visualKeywords: string[];
+}
+
+export interface SheetSlot {
+  id: string;
+  label: string;
+  imageDataUrl?: string;
+}
+
+export interface PaletteColor {
+  id: string;
+  name: string;
+  hex: string;
+}
+
+export interface CharacterSheet {
+  heroImage?: string;
+  fullBodyTurnaround: SheetSlot[];
+  headDetails: SheetSlot[];
+  expressions: SheetSlot[];
+  poses: SheetSlot[];
+  detailShots: SheetSlot[];
+  colorPalette: PaletteColor[];
+  materials: SheetSlot[];
+}
+
+export interface Character {
+  id: string;
+  name: string;
+  role: string;
+  age: string;
+  color: string;
+  appearance: string;
+  motivation: string;
+  arc: string;
+  notes: string;
+  sheet?: CharacterSheet;
+}
+
+export interface SceneItem {
+  id: string;
+  title: string;
+  tag?: SceneTag;
+  setting: SettingType;
+  timeOfDay: TimeOfDay;
+  location: string;
+  lighting: string;
+  summary: string;
+  action: string;
+  dialogue: string;
+  props: string[];
+  characterIds: string[];
+}
+
+export interface StoryboardShot {
+  id: string;
+  sceneId: string;
+  title: string;
+  shotType: ShotType;
+  cameraMovement: CameraMovement;
+  lens: string;
+  durationSec: number;
+  description: string;
+  audioNote: string;
+  imageDataUrl?: string;
+  status: 'مسودة' | 'قيد المراجعة' | 'معتمد';
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: TeamRole;
+  status: 'نشط' | 'مدعو';
+  color: string;
+  permissions: string;
+}
+
+export interface ProjectFile {
+  id: string;
+  name: string;
+  category: AssetCategory;
+  sizeBytes: number;
+  ext: string;
+  sceneId?: string;
+  localPath?: string;
+  syncState: 'محلي فقط' | 'جاهز للمزامنة' | 'متزامن مع R2';
+  addedAt: string;
+}
+
+export interface FilmProject {
+  id: string;
+  title: string;
+  subtitle: string;
+  archived: boolean;
+  updatedAt: string;
+  idea: IdeaData;
+  characters: Character[];
+  scenes: SceneItem[];
+  shots: StoryboardShot[];
+  team: TeamMember[];
+  files: ProjectFile[];
+}
+
+export interface CloudflareConfig {
+  workerUrl: string;
+  bucketName: string;
+  autoSync: boolean;
+}
+
+export interface CloudUser {
+  id: string;
+  name: string;
+  email: string;
+  systemRole: 'owner' | 'member';
+}
+
+export interface AuthSession {
+  user: CloudUser;
+  accessToken: string;
+  refreshToken: string;
+}
+
+export interface StudioDatabase {
+  projects: FilmProject[];
+  activeProjectId: string;
+  darkMode: boolean;
+  cloudflare: CloudflareConfig;
+  auth?: AuthSession | null;
+}
+
+declare global {
+  interface Window {
+    studioAPI?: {
+      loadData: () => Promise<StudioDatabase | null>;
+      saveData: (payload: StudioDatabase) => Promise<{ ok: boolean; path: string }>;
+      pickFiles: () => Promise<Array<{ name: string; localPath: string; size: number; ext: string }>>;
+      getAppInfo: () => Promise<{ version: string; platform: string; arch: string; userDataPath: string }>;
+    };
+  }
+}

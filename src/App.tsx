@@ -1,0 +1,568 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  CloudUpload,
+  FolderOpen,
+  FolderPlus,
+  PanelRightClose,
+  PanelRightOpen,
+  ScrollText,
+  Sparkles,
+  Users,
+  Users2,
+} from 'lucide-react';
+import {
+  AuthSession,
+  FilmProject,
+  StudioDatabase,
+  StudioTab,
+} from './types';
+import { loadDatabase, saveDatabase, uid } from './lib/storage';
+import { connectProjectRealtime, fetchCloudProjects, syncProjectToCloud } from './lib/api';
+import { Sidebar } from './components/Sidebar';
+import { IdeaSection } from './components/IdeaSection';
+import { CharactersSection } from './components/CharactersSection';
+import { ScenesSection } from './components/ScenesSection';
+import { StoryboardSection } from './components/StoryboardSection';
+import { TeamSection } from './components/TeamSection';
+import { FilesSection } from './components/FilesSection';
+import { AuthModal } from './components/AuthModal';
+import { WebLanding } from './components/WebLanding';
+
+const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
+  { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
+  { id: 'characters', label: 'الشخصيات', step: 2, icon: <Users className="w-4 h-4" /> },
+  { id: 'scenes', label: 'المشاهد والحركة', step: 3, icon: <ScrollText className="w-4 h-4" /> },
+  { id: 'storyboard', label: 'الستوري بورد', step: 4, icon: <Camera className="w-4 h-4" /> },
+  { id: 'team', label: 'فريق العمل', step: 5, icon: <Users2 className="w-4 h-4" /> },
+  { id: 'files', label: 'الملفات', step: 6, icon: <FolderOpen className="w-4 h-4" /> },
+];
+
+export default function App() {
+  const [db, setDb] = useState<StudioDatabase | null>(null);
+  const [activeTab, setActiveTab] = useState<StudioTab>('scenes');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showNewProjectInput, setShowNewProjectInput] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [savedIndicator, setSavedIndicator] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string>('');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    void loadDatabase().then(async (loaded) => {
+      setDb(loaded);
+      if (loaded.auth?.accessToken && loaded.cloudflare?.workerUrl) {
+        try {
+          const cloudProjects = await fetchCloudProjects(
+            loaded.cloudflare.workerUrl,
+            loaded.auth.accessToken
+          );
+          setDb((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  projects: cloudProjects,
+                  activeProjectId: cloudProjects[0]?.id ?? '',
+                }
+              : prev
+          );
+        } catch {
+          // Stay offline-first with local cache if unreachable
+        }
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!db) return;
+    document.documentElement.classList.toggle('dark', db.darkMode);
+    const timer = window.setTimeout(() => {
+      void saveDatabase(db).then(() => {
+        setSavedIndicator(true);
+        window.setTimeout(() => setSavedIndicator(false), 1200);
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [db]);
+
+  // Debounced auto-sync dirty projects to Cloudflare D1 when signed in
+  useEffect(() => {
+    if (!db?.auth || dirtyProjectIdsRef.current.size === 0) return;
+    const auth = db.auth;
+    const workerUrl = db.cloudflare.workerUrl;
+    const idsToSync = Array.from(dirtyProjectIdsRef.current);
+
+    const timer = window.setTimeout(async () => {
+      for (const id of idsToSync) {
+        const proj = db.projects.find((p) => p.id === id);
+        if (!proj) {
+          dirtyProjectIdsRef.current.delete(id);
+          continue;
+        }
+        try {
+          setIsSyncing(true);
+          const res = await syncProjectToCloud(workerUrl, auth.accessToken, proj);
+          dirtyProjectIdsRef.current.delete(id);
+          setSyncMessage(`تم الحفظ السحابي (v${res.version})`);
+          window.setTimeout(() => setSyncMessage(''), 2500);
+        } catch (err) {
+          setSyncMessage(err instanceof Error ? err.message : 'تعذرت المزامنة السحابية');
+        } finally {
+          setIsSyncing(false);
+        }
+      }
+    }, 1000);
+
+    return () => window.clearTimeout(timer);
+  }, [db]);
+
+  // Realtime WebSocket listener: any edit on Desktop refreshes Web immediately (and vice versa)
+  const currentAuthToken = db?.auth?.accessToken;
+  const currentWorkerUrl = db?.cloudflare?.workerUrl;
+  const currentActiveProjectId = db?.activeProjectId;
+
+  useEffect(() => {
+    if (!currentAuthToken || !currentWorkerUrl || !currentActiveProjectId) return;
+
+    return connectProjectRealtime(
+      currentWorkerUrl,
+      currentAuthToken,
+      currentActiveProjectId,
+      async (event) => {
+        // Avoid overwriting local unsaved edits currently waiting in the debounce queue
+        if (dirtyProjectIdsRef.current.has(event.projectId)) return;
+        try {
+          const cloudProjects = await fetchCloudProjects(currentWorkerUrl, currentAuthToken);
+          setDb((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  projects: cloudProjects,
+                }
+              : prev
+          );
+          setSyncMessage(
+            event.by ? `تحديث مباشر من ${event.by}` : 'تم تحديث المشروع لحظياً'
+          );
+          window.setTimeout(() => setSyncMessage(''), 2500);
+        } catch {
+          // Ignore transient pull errors
+        }
+      }
+    );
+  }, [currentAuthToken, currentWorkerUrl, currentActiveProjectId]);
+
+  if (!db) {
+    return (
+      <div className="h-full flex items-center justify-center bg-zinc-950 text-zinc-400 text-sm">
+        جاري تحميل استوديو المشاريع...
+      </div>
+    );
+  }
+
+  const activeProject =
+    db.projects.find((p) => p.id === db.activeProjectId) ?? db.projects[0] ?? null;
+
+  const updateProject = (patch: Partial<FilmProject>) => {
+    if (!activeProject) return;
+    const updated: FilmProject = {
+      ...activeProject,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    dirtyProjectIdsRef.current.add(updated.id);
+    setDb((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
+      };
+    });
+  };
+
+  const createProject = (title: string) => {
+    const newProj: FilmProject = {
+      id: uid('proj'),
+      title,
+      subtitle: 'مشروع فيلم جديد',
+      archived: false,
+      updatedAt: new Date().toISOString(),
+      idea: {
+        logline: '',
+        hook: '',
+        genre: 'دراما',
+        tone: '',
+        synopsis: '',
+        aspectRatio: '16:9',
+        targetDuration: '10 دقائق',
+        visualKeywords: [],
+      },
+      characters: [],
+      scenes: [],
+      shots: [],
+      team: [],
+      files: [],
+    };
+    dirtyProjectIdsRef.current.add(newProj.id);
+    setDb((prev) =>
+      prev
+        ? {
+            ...prev,
+            projects: [newProj, ...prev.projects],
+            activeProjectId: newProj.id,
+          }
+        : prev
+    );
+    setActiveTab('idea');
+  };
+
+  const toggleArchive = (id: string) => {
+    dirtyProjectIdsRef.current.add(id);
+    setDb((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === id ? { ...p, archived: !p.archived, updatedAt: new Date().toISOString() } : p
+        ),
+      };
+    });
+  };
+
+  const deleteProject = (id: string) => {
+    setDb((prev) => {
+      if (!prev || prev.projects.length <= 1) return prev;
+      const remaining = prev.projects.filter((p) => p.id !== id);
+      const nextActive =
+        prev.activeProjectId === id ? remaining[0].id : prev.activeProjectId;
+      return { ...prev, projects: remaining, activeProjectId: nextActive };
+    });
+  };
+
+  const updateAuth = async (auth: AuthSession | null) => {
+    if (!auth) {
+      setDb((prev) => (prev ? { ...prev, auth: null } : prev));
+      return;
+    }
+
+    setDb((prev) => (prev ? { ...prev, auth } : prev));
+    setIsSyncing(true);
+    setSyncMessage('جاري جلب مشاريعك من السحابة...');
+    try {
+      const cloudProjects = await fetchCloudProjects(db.cloudflare.workerUrl, auth.accessToken);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              auth,
+              projects: cloudProjects,
+              activeProjectId: cloudProjects[0]?.id ?? '',
+            }
+          : prev
+      );
+      setSyncMessage(
+        cloudProjects.length > 0
+          ? `تم تحميل ${cloudProjects.length} مشروع`
+          : 'حسابك جاهز — ابدأ بإنشاء أول مشروع'
+      );
+      window.setTimeout(() => setSyncMessage(''), 3500);
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'تعذر جلب المشاريع السحابية');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!db.auth) {
+      setShowAuthModal(true);
+      return;
+    }
+    if (!activeProject) return;
+    setIsSyncing(true);
+    setSyncMessage('');
+    try {
+      const res = await syncProjectToCloud(
+        db.cloudflare.workerUrl,
+        db.auth.accessToken,
+        activeProject
+      );
+      setSyncMessage(`تمت المزامنة (v${res.version})`);
+      window.setTimeout(() => setSyncMessage(''), 3000);
+    } catch (err) {
+      setSyncMessage(err instanceof Error ? err.message : 'فشلت المزامنة');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // On Web, show the dark cinema landing page until the user signs in
+  if (!window.studioAPI && !db.auth) {
+    return (
+      <>
+        <WebLanding onOpenAuth={() => setShowAuthModal(true)} />
+        {showAuthModal && (
+          <AuthModal
+            workerUrl={db.cloudflare.workerUrl}
+            session={db.auth}
+            onSessionChange={updateAuth}
+            onClose={() => setShowAuthModal(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  return (
+    <div className="h-screen flex overflow-hidden bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+      {sidebarOpen && (
+        <Sidebar
+          projects={db.projects}
+          activeProjectId={activeProject?.id ?? ''}
+          darkMode={db.darkMode}
+          auth={db.auth}
+          onSelectProject={(id) =>
+            setDb((prev) => (prev ? { ...prev, activeProjectId: id } : prev))
+          }
+          onCreateProject={createProject}
+          onToggleArchive={toggleArchive}
+          onDeleteProject={deleteProject}
+          onToggleTheme={() =>
+            setDb((prev) => (prev ? { ...prev, darkMode: !prev.darkMode } : prev))
+          }
+          onOpenAuth={() => setShowAuthModal(true)}
+        />
+      )}
+
+      {/* Main Content */}
+      <main className="flex-1 flex flex-col min-w-0 h-full overflow-hidden relative">
+        {!activeProject ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-4">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? 'إخفاء القائمة الجانبية' : 'إظهار القائمة الجانبية'}
+              className="absolute top-4 right-4 p-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-300 transition"
+            >
+              {sidebarOpen ? (
+                <PanelRightClose className="w-4 h-4" />
+              ) : (
+                <PanelRightOpen className="w-4 h-4" />
+              )}
+            </button>
+            <div className="w-16 h-16 rounded-2xl bg-studio-yellow/15 border border-studio-yellow/40 flex items-center justify-center text-studio-yellow">
+              <FolderPlus className="w-8 h-8" />
+            </div>
+            <h2 className="text-2xl font-bold">
+              {db.auth ? `أهلاً ${db.auth.user.name}، حسابك جاهز!` : 'لا توجد مشاريع بعد'}
+            </h2>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400 max-w-md leading-relaxed">
+              لا توجد مشاريع محفوظة في حسابك السحابي حالياً. أنشئ أول مشروع فيلم لك للبدء في بناء الفكرة والشخصيات والكاركتر شيت والمشاهد والستوري بورد.
+            </p>
+            {showNewProjectInput ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const cleaned = newProjectName.trim();
+                  if (!cleaned) return;
+                  createProject(cleaned);
+                  setNewProjectName('');
+                  setShowNewProjectInput(false);
+                }}
+                className="w-full max-w-sm space-y-3 pt-1"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  required
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  placeholder="اكتب اسم المشروع أو الفيلم..."
+                  className="w-full rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-4 py-3 text-sm text-center focus:outline-none focus:border-studio-yellow"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm transition"
+                  >
+                    إنشاء المشروع
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowNewProjectInput(false);
+                      setNewProjectName('');
+                    }}
+                    className="flex-1 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 text-sm font-semibold hover:bg-zinc-100 dark:hover:bg-zinc-900 transition"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowNewProjectInput(true)}
+                className="px-6 py-3 rounded-xl bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-bold text-sm flex items-center gap-2 transition"
+              >
+                <FolderPlus className="w-4 h-4" />
+                إنشاء أول مشروع فيلم
+              </button>
+            )}
+          </div>
+        ) : (
+        <>
+        {/* Top Workflow Bar */}
+        <header className="shrink-0 border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/95 px-6 pt-4 pb-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((v) => !v)}
+                title={sidebarOpen ? 'إخفاء القائمة الجانبية' : 'إظهار القائمة الجانبية'}
+                className="p-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:border-studio-yellow text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition shrink-0"
+              >
+                {sidebarOpen ? (
+                  <PanelRightClose className="w-4 h-4" />
+                ) : (
+                  <PanelRightOpen className="w-4 h-4" />
+                )}
+              </button>
+              <input
+                value={activeProject.title}
+                onChange={(e) => updateProject({ title: e.target.value })}
+                className="text-xl font-bold bg-transparent border-b border-transparent focus:border-studio-yellow focus:outline-none truncate max-w-md"
+              />
+              <span className="text-xs text-zinc-400 hidden sm:inline">
+                {activeProject.idea.aspectRatio}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3 text-xs">
+              {syncMessage && (
+                <span className="text-amber-500 dark:text-studio-yellow font-semibold">
+                  {syncMessage}
+                </span>
+              )}
+
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={handleSyncNow}
+                className="px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow text-xs font-semibold flex items-center gap-1.5 transition disabled:opacity-50"
+              >
+                <CloudUpload className="w-3.5 h-3.5 text-orange-400" />
+                {isSyncing ? 'جاري الرفع...' : db.auth ? 'مزامنة سحابية' : 'تسجيل الدخول للمزامنة'}
+              </button>
+
+              <span
+                className={`flex items-center gap-1 transition-opacity ${
+                  savedIndicator ? 'text-emerald-400 opacity-100' : 'text-zinc-500 opacity-75'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5" />
+                {savedIndicator ? 'تم الحفظ محلياً' : 'حفظ تلقائي'}
+              </span>
+            </div>
+          </div>
+
+          {/* Stepper Tabs */}
+          <nav className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
+                    isActive
+                      ? 'bg-studio-yellow/15 border-studio-yellow text-amber-800 dark:text-studio-yellow'
+                      : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900'
+                  }`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center font-bold ${
+                      isActive
+                        ? 'bg-studio-yellow text-zinc-950'
+                        : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                    }`}
+                  >
+                    {tab.step}
+                  </span>
+                  {tab.icon}
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+        </header>
+
+        {/* Scrollable Body */}
+        <section className="flex-1 overflow-y-auto studio-scrollbar p-6">
+          {activeTab === 'idea' && (
+            <IdeaSection
+              idea={activeProject.idea}
+              onChange={(idea) => updateProject({ idea })}
+              onNext={() => setActiveTab('characters')}
+            />
+          )}
+
+          {activeTab === 'characters' && (
+            <CharactersSection
+              characters={activeProject.characters}
+              scenes={activeProject.scenes}
+              onChange={(characters) => updateProject({ characters })}
+              onNext={() => setActiveTab('scenes')}
+            />
+          )}
+
+          {activeTab === 'scenes' && (
+            <ScenesSection
+              scenes={activeProject.scenes}
+              characters={activeProject.characters}
+              onChange={(scenes) => updateProject({ scenes })}
+              onNext={() => setActiveTab('storyboard')}
+            />
+          )}
+
+          {activeTab === 'storyboard' && (
+            <StoryboardSection
+              scenes={activeProject.scenes}
+              shots={activeProject.shots}
+              onChange={(shots) => updateProject({ shots })}
+            />
+          )}
+
+          {activeTab === 'team' && (
+            <TeamSection
+              team={activeProject.team}
+              onChange={(team) => updateProject({ team })}
+            />
+          )}
+
+          {activeTab === 'files' && (
+            <FilesSection
+              files={activeProject.files}
+              scenes={activeProject.scenes}
+              onChange={(files) => updateProject({ files })}
+            />
+          )}
+        </section>
+        </>
+        )}
+      </main>
+
+      {showAuthModal && (
+        <AuthModal
+          workerUrl={db.cloudflare.workerUrl}
+          session={db.auth}
+          onSessionChange={updateAuth}
+          onClose={() => setShowAuthModal(false)}
+        />
+      )}
+    </div>
+  );
+}

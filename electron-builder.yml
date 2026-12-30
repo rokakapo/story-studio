@@ -1,0 +1,38 @@
+appId: com.storystudio.desktop
+productName: Story Studio
+copyright: Copyright © 2026 Story Studio
+
+directories:
+  output: release
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+
+publish:
+  provider: github
+  releaseType: release
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Graphics
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+
+win:
+  target:
+    - nsis
+  artifactName: "${productName}-${version}-win-${arch}.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+
+mac:
+  target:
+    - dmg
+  category: public.app-category.graphics-design
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
