@@ -5,6 +5,12 @@ import * as path from 'node:path';
 
 const DATA_FILE = () => path.join(app.getPath('userData'), 'story-studio-data.json');
 
+// Ubuntu 24.04+ restricts unprivileged user namespaces under AppArmor for mounted AppImages.
+// .deb installs configure chrome-sandbox with root:4755 properly, so only apply to AppImage runs.
+if (process.platform === 'linux' && process.env.APPIMAGE) {
+  app.commandLine.appendSwitch('no-sandbox');
+}
+
 let mainWindow: BrowserWindow | null = null;
 
 function createWindow(): void {

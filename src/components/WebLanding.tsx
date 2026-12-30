@@ -140,15 +140,15 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
       recommended: visitorOS === 'windows',
     },
     {
-      id: 'linux-appimage',
-      label: 'Linux (.AppImage)',
-      href: release?.linuxAppImageUrl ?? RELEASES_FALLBACK_URL,
-      recommended: visitorOS === 'linux',
-    },
-    {
       id: 'linux-deb',
       label: 'Linux (.deb)',
       href: release?.linuxDebUrl ?? RELEASES_FALLBACK_URL,
+      recommended: visitorOS === 'linux',
+    },
+    {
+      id: 'linux-appimage',
+      label: 'Linux (.AppImage)',
+      href: release?.linuxAppImageUrl ?? RELEASES_FALLBACK_URL,
       recommended: false,
     },
     {
