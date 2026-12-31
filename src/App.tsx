@@ -22,7 +22,13 @@ import {
   StudioTab,
 } from './types';
 import { loadDatabase, saveDatabase, uid } from './lib/storage';
-import { connectProjectRealtime, fetchCloudProjects, syncProjectToCloud } from './lib/api';
+import {
+  configureAuthRefresh,
+  connectProjectRealtime,
+  fetchCloudProjects,
+  refreshCloudSession,
+  syncProjectToCloud,
+} from './lib/api';
 import { Sidebar } from './components/Sidebar';
 import { IdeaSection } from './components/IdeaSection';
 import { CharactersSection } from './components/CharactersSection';
@@ -66,6 +72,42 @@ export default function App() {
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
   const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+  const refreshTokenRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    refreshTokenRef.current = db?.auth?.refreshToken ?? null;
+  }, [db?.auth?.refreshToken]);
+
+  useEffect(() => {
+    configureAuthRefresh(async (baseUrl) => {
+      const rt = refreshTokenRef.current;
+      if (!rt) return null;
+      try {
+        const refreshed = await refreshCloudSession(baseUrl, rt);
+        setDb((prev) =>
+          prev && prev.auth
+            ? {
+                ...prev,
+                auth: {
+                  ...prev.auth,
+                  accessToken: refreshed.accessToken,
+                  user: refreshed.user,
+                },
+              }
+            : prev
+        );
+        return refreshed.accessToken;
+      } catch {
+        // Refresh token itself expired (30 days) — clear session cleanly to show login
+        dirtyProjectIdsRef.current.clear();
+        setDb((prev) =>
+          prev ? { ...prev, auth: null, projects: [], activeProjectId: '' } : prev
+        );
+        return null;
+      }
+    });
+    return () => configureAuthRefresh(null);
+  }, []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);

@@ -4,11 +4,49 @@ function cleanBase(workerUrl: string): string {
   return workerUrl.trim().replace(/\/+$/, '');
 }
 
+let refreshHandler: ((baseUrl: string) => Promise<string | null>) | null = null;
+let inFlightRefresh: Promise<string | null> | null = null;
+
+export function configureAuthRefresh(handler: ((baseUrl: string) => Promise<string | null>) | null) {
+  refreshHandler = handler;
+}
+
+async function tryRefreshToken(baseUrl: string): Promise<string | null> {
+  if (!refreshHandler) return null;
+  if (!inFlightRefresh) {
+    inFlightRefresh = refreshHandler(baseUrl).finally(() => {
+      inFlightRefresh = null;
+    });
+  }
+  return inFlightRefresh;
+}
+
+export async function refreshCloudSession(
+  baseUrl: string,
+  refreshToken: string
+): Promise<{ accessToken: string; user: AuthSession['user'] }> {
+  const res = await fetch(`${cleanBase(baseUrl)}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    accessToken?: string;
+    user?: AuthSession['user'];
+    error?: string;
+  };
+  if (!res.ok || !data.accessToken || !data.user) {
+    throw new Error(data.error || 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول مجدداً');
+  }
+  return { accessToken: data.accessToken, user: data.user };
+}
+
 async function request<T>(
   baseUrl: string,
   path: string,
   options: RequestInit = {},
-  token?: string
+  token?: string,
+  isRetry = false
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -21,6 +59,14 @@ async function request<T>(
     ...options,
     headers,
   });
+
+  if (res.status === 401 && token && !isRetry && !path.startsWith('/api/auth/')) {
+    const newToken = await tryRefreshToken(baseUrl);
+    if (newToken) {
+      return request<T>(baseUrl, path, options, newToken, true);
+    }
+  }
+
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `خطأ من الخادم (${res.status})`);
@@ -208,7 +254,8 @@ export async function uploadProjectAsset(
   token: string,
   projectId: string,
   file: File,
-  meta: { category: string; sceneId?: string }
+  meta: { category: string; sceneId?: string },
+  isRetry = false
 ): Promise<{ ok: boolean; id: string; r2Key: string; filename: string; sizeBytes: number }> {
   const form = new FormData();
   form.append('file', file);
@@ -222,6 +269,12 @@ export async function uploadProjectAsset(
     },
     body: form,
   });
+  if (res.status === 401 && !isRetry) {
+    const newToken = await tryRefreshToken(baseUrl);
+    if (newToken) {
+      return uploadProjectAsset(baseUrl, newToken, projectId, file, meta, true);
+    }
+  }
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     id?: string;
@@ -246,7 +299,8 @@ export async function fetchProjectAssetBlob(
   baseUrl: string,
   token: string,
   projectId: string,
-  assetId: string
+  assetId: string,
+  isRetry = false
 ): Promise<Blob> {
   const res = await fetch(
     `${cleanBase(baseUrl)}/api/assets/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}`,
@@ -254,6 +308,12 @@ export async function fetchProjectAssetBlob(
       headers: { Authorization: `Bearer ${token}` },
     }
   );
+  if (res.status === 401 && !isRetry) {
+    const newToken = await tryRefreshToken(baseUrl);
+    if (newToken) {
+      return fetchProjectAssetBlob(baseUrl, newToken, projectId, assetId, true);
+    }
+  }
   if (!res.ok) {
     throw new Error(`تعذر تحميل الملف (${res.status})`);
   }
@@ -264,15 +324,22 @@ export async function deleteProjectAsset(
   baseUrl: string,
   token: string,
   projectId: string,
-  assetId: string
+  assetId: string,
+  isRetry = false
 ): Promise<void> {
-  await fetch(
+  const res = await fetch(
     `${cleanBase(baseUrl)}/api/assets/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}`,
     {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     }
-  ).catch(() => undefined);
+  ).catch(() => null);
+  if (res && res.status === 401 && !isRetry) {
+    const newToken = await tryRefreshToken(baseUrl);
+    if (newToken) {
+      await deleteProjectAsset(baseUrl, newToken, projectId, assetId, true);
+    }
+  }
 }
 
 /**
