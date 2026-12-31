@@ -72,6 +72,7 @@ export interface PaletteColor {
 }
 
 export interface CharacterSheet {
+  fullSheetImage?: string;
   heroImage?: string;
   fullBodyTurnaround: SheetSlot[];
   headDetails: SheetSlot[];

@@ -120,9 +120,9 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
                     className="w-10 h-10 rounded-full shrink-0 flex items-center justify-center font-bold text-zinc-950 text-sm overflow-hidden"
                     style={{ backgroundColor: char.color }}
                   >
-                    {char.sheet?.heroImage ? (
+                    {char.sheet?.fullSheetImage ?? char.sheet?.heroImage ? (
                       <img
-                        src={char.sheet.heroImage}
+                        src={char.sheet?.fullSheetImage ?? char.sheet?.heroImage}
                         alt={char.name}
                         className="w-full h-full object-cover"
                       />
