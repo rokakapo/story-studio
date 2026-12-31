@@ -1,3 +1,4 @@
+import { nativeImage } from 'electron';
 import * as http from 'node:http';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -134,6 +135,102 @@ async function pushProjectToCloud(db: JsonObj, project: JsonObj): Promise<JsonOb
 
 function arrayOf(obj: JsonObj, key: string): JsonObj[] {
   return Array.isArray(obj[key]) ? (obj[key] as JsonObj[]) : [];
+}
+
+// The whole project is stored in one D1 row (2 MB limit), so shot frames must stay small.
+const MAX_SHOT_IMAGE_BYTES = 60 * 1024;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+const UPLOAD_TYPES: Record<string, { mime: string; category: string }> = {
+  png: { mime: 'image/png', category: 'مراجع صور' },
+  jpg: { mime: 'image/jpeg', category: 'مراجع صور' },
+  jpeg: { mime: 'image/jpeg', category: 'مراجع صور' },
+  webp: { mime: 'image/webp', category: 'مراجع صور' },
+  gif: { mime: 'image/gif', category: 'مراجع صور' },
+  mp3: { mime: 'audio/mpeg', category: 'صوت وموسيقى' },
+  wav: { mime: 'audio/wav', category: 'صوت وموسيقى' },
+  mp4: { mime: 'video/mp4', category: 'فيديو' },
+  mov: { mime: 'video/quicktime', category: 'فيديو' },
+  txt: { mime: 'text/plain', category: 'نصوص' },
+  md: { mime: 'text/markdown', category: 'نصوص' },
+  fountain: { mime: 'text/plain', category: 'نصوص' },
+  pdf: { mime: 'application/pdf', category: 'مستندات وإنتاج' },
+};
+
+async function loadShotImage(imagePath: string): Promise<string> {
+  if (!path.isAbsolute(imagePath)) throw new Error('imagePath لازم يكون مسار كامل (absolute).');
+  if (!/\.(png|jpe?g)$/i.test(imagePath)) throw new Error('صور اللقطات المدعومة: PNG أو JPG فقط.');
+  const source = nativeImage.createFromBuffer(await fs.readFile(imagePath));
+  if (source.isEmpty()) throw new Error(`تعذر قراءة الصورة: ${imagePath}`);
+
+  const { width } = source.getSize();
+  for (const maxWidth of [960, 800, 640, 480]) {
+    const image = width > maxWidth ? source.resize({ width: maxWidth, quality: 'best' }) : source;
+    for (const quality of [80, 70, 60]) {
+      const jpeg = image.toJPEG(quality);
+      if (jpeg.length <= MAX_SHOT_IMAGE_BYTES) {
+        return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+      }
+    }
+  }
+  throw new Error('تعذر ضغط الصورة للحجم المطلوب.');
+}
+
+// Keep base64 frames out of tool responses
+function publicShot(shot: JsonObj): JsonObj {
+  const { imageDataUrl, ...rest } = shot;
+  return { ...rest, hasImage: Boolean(imageDataUrl) };
+}
+
+async function uploadAsset(
+  db: JsonObj,
+  projectId: string,
+  filePath: string,
+  category?: string,
+  sceneId?: string
+): Promise<JsonObj> {
+  if (!path.isAbsolute(filePath)) throw new Error('filePath لازم يكون مسار كامل (absolute).');
+  const ext = path.extname(filePath).slice(1).toLowerCase();
+  const type = UPLOAD_TYPES[ext];
+  if (!type) throw new Error(`نوع الملف غير مدعوم: ${ext || '(بدون امتداد)'}`);
+  const stat = await fs.stat(filePath);
+  if (!stat.isFile()) throw new Error('المسار ليس ملفاً.');
+  if (stat.size > MAX_UPLOAD_BYTES) throw new Error('حجم الملف يتجاوز الحد الأقصى (50 ميجا)');
+
+  const auth = assertAuthenticated(db);
+  const finalCategory = category || type.category;
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([new Uint8Array(await fs.readFile(filePath))], { type: type.mime }),
+    path.basename(filePath)
+  );
+  form.append('category', finalCategory);
+  if (sceneId) form.append('sceneId', sceneId);
+
+  const res = await fetch(`${getWorkerUrl(db)}/api/assets/${encodeURIComponent(projectId)}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${auth.accessToken}` },
+    body: form,
+  });
+  const data = (await res.json().catch(() => ({}))) as JsonObj;
+  if (res.status === 401) {
+    throw new Error('انتهت جلسة الدخول. افتح تطبيق Story Studio لتجديدها ثم أعد المحاولة.');
+  }
+  if (!res.ok || !data.id) throw new Error(String(data.error ?? `فشل رفع الملف (${res.status})`));
+
+  return {
+    id: uid('file'),
+    assetId: data.id,
+    name: path.basename(filePath),
+    category: finalCategory,
+    mimeType: type.mime,
+    sizeBytes: stat.size,
+    ext,
+    ...(sceneId ? { sceneId } : {}),
+    syncState: 'متزامن مع R2',
+    addedAt: new Date().toISOString().slice(0, 10),
+  };
 }
 
 const TOOL_DEFINITIONS = [
@@ -433,6 +530,10 @@ const TOOL_DEFINITIONS = [
         description: { type: 'string' },
         audioNote: { type: 'string' },
         status: { type: 'string', enum: ['مسودة', 'قيد المراجعة', 'معتمد'] },
+        imagePath: {
+          type: 'string',
+          description: 'Absolute local path of a PNG/JPG to use as the shot frame (compressed automatically).',
+        },
       },
     },
   },
@@ -454,6 +555,11 @@ const TOOL_DEFINITIONS = [
         description: { type: 'string' },
         audioNote: { type: 'string' },
         status: { type: 'string', enum: ['مسودة', 'قيد المراجعة', 'معتمد'] },
+        imagePath: {
+          type: 'string',
+          description: 'Absolute local path of a PNG/JPG to use as the shot frame (compressed automatically).',
+        },
+        removeImage: { type: 'boolean', description: 'Remove the current shot frame.' },
       },
     },
   },
@@ -521,6 +627,21 @@ const TOOL_DEFINITIONS = [
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'upload_file',
+    description:
+      'Upload a local file (image, audio, video, text, PDF; max 50 MB) to the project files, optionally linked to a scene. Keeps the original quality. To set a shot frame use imagePath on create_shot / update_shot.',
+    inputSchema: {
+      type: 'object',
+      required: ['filePath'],
+      properties: {
+        projectId: { type: 'string' },
+        filePath: { type: 'string', description: 'Absolute local path.' },
+        category: { type: 'string', enum: ['نصوص', 'مراجع صور', 'صوت وموسيقى', 'مستندات وإنتاج', 'فيديو'] },
+        sceneId: { type: 'string' },
+      },
     },
   },
   {
@@ -616,15 +737,19 @@ async function executeTool(
   }
 
   const project = findProject(db, typeof args.projectId === 'string' ? args.projectId : undefined);
-  const saveAndSync = async () => {
+  const saveAndSync = async (): Promise<{ cloudSynced: boolean; cloudError?: string }> => {
     project.updatedAt = new Date().toISOString();
-    await pushProjectToCloud(db, project).catch(() => undefined);
+    let cloudError: string | undefined;
+    await pushProjectToCloud(db, project).catch((err: unknown) => {
+      cloudError = err instanceof Error ? err.message : String(err);
+    });
     await writeDb(dataFile, db, opts.onDataChanged);
+    return cloudError ? { cloudSynced: false, cloudError } : { cloudSynced: true };
   };
 
   switch (name) {
     case 'get_project':
-      return project;
+      return { ...project, shots: arrayOf(project, 'shots').map(publicShot) };
 
     case 'update_project':
       assertCanEdit(project);
@@ -809,7 +934,7 @@ async function executeTool(
 
     case 'list_shots': {
       const shots = arrayOf(project, 'shots');
-      return args.sceneId ? shots.filter((s) => s.sceneId === args.sceneId) : shots;
+      return (args.sceneId ? shots.filter((s) => s.sceneId === args.sceneId) : shots).map(publicShot);
     }
 
     case 'create_shot': {
@@ -826,9 +951,10 @@ async function executeTool(
         audioNote: String(args.audioNote ?? ''),
         status: String(args.status ?? 'مسودة'),
       };
+      if (typeof args.imagePath === 'string') shot.imageDataUrl = await loadShotImage(args.imagePath);
       project.shots = [...arrayOf(project, 'shots'), shot];
-      await saveAndSync();
-      return { ok: true, shot };
+      const sync = await saveAndSync();
+      return { ok: true, shot: publicShot(shot), ...sync };
     }
 
     case 'update_shot': {
@@ -840,10 +966,12 @@ async function executeTool(
       for (const k of ['sceneId', 'title', 'shotType', 'cameraMovement', 'lens', 'durationSec', 'description', 'audioNote', 'status']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
+      if (args.removeImage === true) delete next.imageDataUrl;
+      if (typeof args.imagePath === 'string') next.imageDataUrl = await loadShotImage(args.imagePath);
       list[idx] = next;
       project.shots = list;
-      await saveAndSync();
-      return { ok: true, shot: next };
+      const sync = await saveAndSync();
+      return { ok: true, shot: publicShot(next), ...sync };
     }
 
     case 'delete_shot': {
@@ -856,7 +984,7 @@ async function executeTool(
     case 'export_shot_list': {
       const shots = arrayOf(project, 'shots');
       const scenes = arrayOf(project, 'scenes');
-      if (args.format === 'json') return shots;
+      if (args.format === 'json') return shots.map(publicShot);
       const lines = [
         `# قائمة اللقطات — ${String(project.title)}`,
         '',
@@ -932,6 +1060,26 @@ async function executeTool(
     case 'list_files':
       return arrayOf(project, 'files');
 
+    case 'upload_file': {
+      assertCanEdit(project);
+      const sceneId = typeof args.sceneId === 'string' ? args.sceneId : undefined;
+      if (sceneId && !arrayOf(project, 'scenes').some((s) => s.id === sceneId)) {
+        throw new Error('المشهد غير موجود.');
+      }
+      // A new project must exist in the cloud before assets can be attached to it
+      await pushProjectToCloud(db, project).catch(() => undefined);
+      const file = await uploadAsset(
+        db,
+        String(project.id),
+        String(args.filePath ?? ''),
+        typeof args.category === 'string' ? args.category : undefined,
+        sceneId
+      );
+      project.files = [file, ...arrayOf(project, 'files')];
+      const sync = await saveAndSync();
+      return { ok: true, file, ...sync };
+    }
+
     case 'link_file_to_scene': {
       assertCanEdit(project);
       const list = arrayOf(project, 'files');
@@ -951,6 +1099,21 @@ async function executeTool(
     default:
       throw new Error(`أداة غير معروفة: ${name}`);
   }
+}
+
+let toolQueue: Promise<unknown> = Promise.resolve();
+
+function runTool(name: string, args: JsonObj, opts: McpServerOptions): Promise<unknown> {
+  const run = toolQueue.then(() => executeTool(name, args, opts));
+  toolQueue = run.catch(() => undefined);
+  return run;
+}
+
+// MCP clients are local processes; reject web pages and DNS-rebinding hosts
+function isLocalRequest(req: http.IncomingMessage): boolean {
+  const local = /^(https?:\/\/)?(127\.0\.0\.1|localhost)(:\d+)?$/;
+  const { host, origin } = req.headers;
+  return local.test(host ?? '') && (!origin || local.test(origin));
 }
 
 function readJsonBody(req: http.IncomingMessage): Promise<JsonObj> {
@@ -973,18 +1136,16 @@ function readJsonBody(req: http.IncomingMessage): Promise<JsonObj> {
   });
 }
 
-function setCors(res: http.ServerResponse) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
-}
-
 export function startMcpHttpServer(opts: McpServerOptions): {
   url: string;
   stop: () => void;
 } {
   const server = http.createServer(async (req, res) => {
-    setCors(res);
+    if (!isLocalRequest(req)) {
+      res.writeHead(403);
+      res.end();
+      return;
+    }
     const reqPath = (req.url ?? '/').split('?')[0];
 
     if (req.method === 'OPTIONS') {
@@ -1060,7 +1221,7 @@ export function startMcpHttpServer(opts: McpServerOptions): {
           const toolName = String(params.name ?? '');
           const toolArgs = (params.arguments as JsonObj) ?? {};
           try {
-            const output = await executeTool(toolName, toolArgs, opts);
+            const output = await runTool(toolName, toolArgs, opts);
             reply({
               content: [
                 {
