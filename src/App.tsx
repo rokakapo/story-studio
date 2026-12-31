@@ -607,9 +607,10 @@ export default function App() {
               <input
                 value={activeProject.title}
                 onChange={(e) => updateProject({ title: e.target.value })}
-                className="text-xl font-bold bg-transparent border-b border-transparent focus:border-studio-yellow focus:outline-none truncate max-w-md"
+                size={Math.max(8, Math.min(28, (activeProject.title || '').length + 2))}
+                className="text-xl font-bold bg-transparent border-b border-transparent focus:border-studio-yellow focus:outline-none truncate max-w-xs sm:max-w-sm"
               />
-              <span className="text-xs text-zinc-400 hidden sm:inline">
+              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hidden sm:inline shrink-0">
                 {activeProject.idea.aspectRatio}
               </span>
             </div>
@@ -739,6 +740,9 @@ export default function App() {
 
           {activeTab === 'files' && (
             <FilesSection
+              projectId={activeProject.id}
+              auth={db.auth}
+              workerUrl={db.cloudflare.workerUrl}
               files={activeProject.files}
               scenes={activeProject.scenes}
               onChange={(files) => updateProject({ files })}

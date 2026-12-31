@@ -1,6 +1,6 @@
 {
   "name": "story-studio-desktop",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Arabic-first film pre-production and storyboard desktop studio (Electron + React + Cloudflare-ready)",
   "main": "dist-electron/main.js",
   "author": "Story Studio <63700643+rokakapo@users.noreply.github.com>",

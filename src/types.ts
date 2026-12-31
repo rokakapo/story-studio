@@ -138,8 +138,10 @@ export interface TeamMember {
 
 export interface ProjectFile {
   id: string;
+  assetId?: string;
   name: string;
   category: AssetCategory;
+  mimeType?: string;
   sizeBytes: number;
   ext: string;
   sceneId?: string;

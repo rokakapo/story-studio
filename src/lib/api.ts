@@ -203,6 +203,78 @@ export async function acceptInvitation(
   );
 }
 
+export async function uploadProjectAsset(
+  baseUrl: string,
+  token: string,
+  projectId: string,
+  file: File,
+  meta: { category: string; sceneId?: string }
+): Promise<{ ok: boolean; id: string; r2Key: string; filename: string; sizeBytes: number }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('category', meta.category);
+  if (meta.sceneId) form.append('sceneId', meta.sceneId);
+
+  const res = await fetch(`${cleanBase(baseUrl)}/api/assets/${encodeURIComponent(projectId)}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    id?: string;
+    r2Key?: string;
+    filename?: string;
+    sizeBytes?: number;
+    error?: string;
+  };
+  if (!res.ok || !data.id) {
+    throw new Error(data.error || `فشل رفع الملف (${res.status})`);
+  }
+  return {
+    ok: true,
+    id: data.id,
+    r2Key: data.r2Key ?? '',
+    filename: data.filename ?? file.name,
+    sizeBytes: data.sizeBytes ?? file.size,
+  };
+}
+
+export async function fetchProjectAssetBlob(
+  baseUrl: string,
+  token: string,
+  projectId: string,
+  assetId: string
+): Promise<Blob> {
+  const res = await fetch(
+    `${cleanBase(baseUrl)}/api/assets/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}`,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`تعذر تحميل الملف (${res.status})`);
+  }
+  return res.blob();
+}
+
+export async function deleteProjectAsset(
+  baseUrl: string,
+  token: string,
+  projectId: string,
+  assetId: string
+): Promise<void> {
+  await fetch(
+    `${cleanBase(baseUrl)}/api/assets/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}`,
+    {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  ).catch(() => undefined);
+}
+
 /**
  * Opens a realtime WebSocket connection to the project's Cloudflare Durable Object room.
  * Whenever Desktop or Web updates the project, all other connected devices receive

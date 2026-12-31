@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Archive,
+  ChevronDown,
   Film,
   FolderPlus,
   Globe,
@@ -11,6 +12,7 @@ import {
   Search,
   Sun,
   Trash2,
+  UserCog,
 } from 'lucide-react';
 import { AuthSession, FilmProject } from '../types';
 import { useI18n } from '../lib/i18n';
@@ -47,6 +49,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [showArchived, setShowArchived] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>('');
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
@@ -97,6 +100,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCreateProject(cleaned);
     setNewTitle('');
     setIsAdding(false);
+  };
+
+  const handleArchiveClick = (project: FilmProject) => {
+    const msg = project.archived
+      ? t(`استعادة مشروع "${project.title}" من الأرشيف؟`, `Restore "${project.title}" from archive?`)
+      : t(`أرشفة مشروع "${project.title}"؟ يمكنك استعادته لاحقاً.`, `Archive "${project.title}"? You can restore it later.`);
+    if (window.confirm(msg)) {
+      onToggleArchive(project.id);
+    }
+  };
+
+  const handleDeleteClick = (project: FilmProject) => {
+    const msg = t(
+      `حذف مشروع "${project.title}" نهائياً؟`,
+      `Delete "${project.title}" permanently?`
+    );
+    if (window.confirm(msg)) {
+      onDeleteProject(project.id);
+    }
   };
 
   return (
@@ -227,7 +249,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       title={project.archived ? t('استعادة', 'Restore') : t('أرشفة', 'Archive')}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleArchive(project.id);
+                        handleArchiveClick(project);
                       }}
                       className="p-1 rounded hover:bg-zinc-700 text-zinc-400 hover:text-white"
                     >
@@ -238,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         title={t('حذف المشروع', 'Delete project')}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onDeleteProject(project.id);
+                          handleDeleteClick(project);
                         }}
                         className="p-1 rounded hover:bg-red-950 text-zinc-400 hover:text-red-400"
                       >
@@ -253,70 +275,102 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* Footer Actions */}
-      <div className="p-3 border-t border-zinc-800/80 space-y-1.5 text-sm">
-        <button
-          onClick={onOpenAuth}
-          className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between transition text-zinc-200 border border-zinc-800/90 bg-zinc-900/50"
-        >
-          <span className="flex items-center gap-2.5 min-w-0">
-            {auth ? (
-              <span className="w-6 h-6 rounded-full bg-studio-yellow text-zinc-950 font-bold text-xs flex items-center justify-center shrink-0">
-                {auth.user.name.slice(0, 1)}
-              </span>
-            ) : (
-              <LogIn className="w-4 h-4 text-studio-yellow shrink-0" />
-            )}
-            <span className="truncate text-xs font-semibold">
-              {auth ? auth.user.name : t('تسجيل الدخول / حساب جديد', 'Sign In / Sign Up')}
-            </span>
-          </span>
-          {auth && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 shrink-0">
-              {auth.user.systemRole === 'owner' ? t('مالك', 'Owner') : t('عضو', 'Member')}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={toggleLang}
-          className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between transition text-zinc-300"
-        >
-          <span className="flex items-center gap-2.5">
-            <Globe className="w-4 h-4 text-studio-yellow" />
-            {t('اللغة', 'Language')}
-          </span>
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
-            {lang === 'ar' ? 'English' : 'العربية'}
-          </span>
-        </button>
-
-        {window.studioAPI && onOpenMcp && (
+      {/* Footer Actions: User Accordion + Standalone Update Checker */}
+      <div className="p-3 border-t border-zinc-800/80 space-y-2 text-sm">
+        {/* User Accordion */}
+        <div className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 overflow-hidden">
           <button
             type="button"
-            onClick={onOpenMcp}
-            className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between transition text-zinc-300"
+            onClick={() => setAccountOpen((v) => !v)}
+            className="w-full px-3 py-2.5 hover:bg-studio-sidebar-hover flex items-center justify-between gap-2 transition text-zinc-100"
           >
-            <span className="flex items-center gap-2.5 text-xs">
-              <Plug className="w-4 h-4 text-emerald-400" />
-              {t('تكاملات AI (MCP)', 'AI Integrations (MCP)')}
+            <span className="flex items-center gap-2.5 min-w-0">
+              {auth ? (
+                <span className="w-7 h-7 rounded-full bg-studio-yellow text-zinc-950 font-bold text-xs flex items-center justify-center shrink-0">
+                  {auth.user.name.slice(0, 1)}
+                </span>
+              ) : (
+                <LogIn className="w-4 h-4 text-studio-yellow shrink-0" />
+              )}
+              <span className="truncate text-sm font-semibold">
+                {auth ? auth.user.name : t('تسجيل الدخول / حساب جديد', 'Sign In / Sign Up')}
+              </span>
             </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-              HTTP
+
+            <span className="flex items-center gap-1.5 shrink-0">
+              {auth && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                  {auth.user.systemRole === 'owner' ? t('مالك', 'Owner') : t('عضو', 'Member')}
+                </span>
+              )}
+              <ChevronDown
+                className={`w-4 h-4 text-zinc-400 transition-transform ${
+                  accountOpen ? 'rotate-180' : ''
+                }`}
+              />
             </span>
           </button>
-        )}
 
-        <button
-          onClick={onToggleTheme}
-          className="w-full px-3 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center gap-2.5 transition text-zinc-300"
-        >
-          {darkMode ? <Sun className="w-4 h-4 text-studio-yellow" /> : <Moon className="w-4 h-4" />}
-          {darkMode ? t('الوضع النهاري', 'Light Mode') : t('الوضع الليلي', 'Dark Mode')}
-        </button>
+          {accountOpen && (
+            <div className="border-t border-zinc-800/80 p-1.5 space-y-1 bg-zinc-950/60">
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="w-full px-2.5 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center gap-2.5 text-xs text-zinc-300 transition"
+              >
+                <UserCog className="w-4 h-4 text-studio-yellow" />
+                {auth ? t('إدارة الحساب وتسجيل الخروج', 'Account & Sign Out') : t('تسجيل الدخول', 'Sign In')}
+              </button>
 
+              <button
+                type="button"
+                onClick={toggleLang}
+                className="w-full px-2.5 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between text-xs text-zinc-300 transition"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Globe className="w-4 h-4 text-studio-yellow" />
+                  {t('اللغة', 'Language')}
+                </span>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                  {lang === 'ar' ? 'English' : 'العربية'}
+                </span>
+              </button>
+
+              {window.studioAPI && onOpenMcp && (
+                <button
+                  type="button"
+                  onClick={onOpenMcp}
+                  className="w-full px-2.5 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center justify-between text-xs text-zinc-300 transition"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Plug className="w-4 h-4 text-emerald-400" />
+                    {t('تكاملات AI (MCP)', 'AI Integrations (MCP)')}
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                    HTTP
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="w-full px-2.5 py-2 rounded-lg hover:bg-studio-sidebar-hover flex items-center gap-2.5 text-xs text-zinc-300 transition"
+              >
+                {darkMode ? (
+                  <Sun className="w-4 h-4 text-studio-yellow" />
+                ) : (
+                  <Moon className="w-4 h-4" />
+                )}
+                {darkMode ? t('الوضع النهاري', 'Light Mode') : t('الوضع الليلي', 'Dark Mode')}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Standalone Update Checker */}
         {window.studioAPI && (
-          <div className="pt-1.5 mt-1 border-t border-zinc-800/70 space-y-1">
+          <div className="space-y-1">
             <button
               type="button"
               disabled={checkingUpdate}
@@ -338,7 +392,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </button>
             {updateMsg && (
-              <div className="text-[11px] text-center text-emerald-400 px-2">
+              <div className="text-[11px] text-center text-emerald-400 px-2 break-words">
                 {updateMsg}
               </div>
             )}

@@ -95,3 +95,33 @@ assetRoutes.get('/:projectId/:assetId', async (c) => {
     },
   });
 });
+
+assetRoutes.delete('/:projectId/:assetId', async (c) => {
+  const user = c.get('user');
+  const projectId = c.req.param('projectId');
+  const assetId = c.req.param('assetId');
+
+  const member = await c.env.DB.prepare(
+    'SELECT role FROM project_members WHERE project_id = ? AND user_id = ?'
+  )
+    .bind(projectId, user.id)
+    .first<{ role: string }>();
+  if (!member || member.role === 'viewer') {
+    return c.json({ error: 'غير مصرح لك بحذف ملفات هذا المشروع' }, 403);
+  }
+
+  const meta = await c.env.DB.prepare(
+    'SELECT r2_key FROM assets WHERE id = ? AND project_id = ?'
+  )
+    .bind(assetId, projectId)
+    .first<{ r2_key: string }>();
+
+  if (!meta) return c.json({ ok: true, deleted: false });
+
+  await c.env.ASSETS.delete(meta.r2_key).catch(() => undefined);
+  await c.env.DB.prepare('DELETE FROM assets WHERE id = ? AND project_id = ?')
+    .bind(assetId, projectId)
+    .run();
+
+  return c.json({ ok: true, deleted: true });
+});
