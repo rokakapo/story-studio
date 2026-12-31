@@ -7,11 +7,25 @@ import {
   Plus,
   ScrollText,
   Trash2,
+  Tv,
 } from 'lucide-react';
-import { Character, SceneItem, SceneTag, SettingType, TimeOfDay } from '../types';
+import {
+  Character,
+  EpisodeItem,
+  EpisodeStatus,
+  ProjectType,
+  SceneItem,
+  SceneTag,
+  SettingType,
+  TimeOfDay,
+} from '../types';
 import { uid } from '../lib/storage';
+import { useI18n } from '../lib/i18n';
 
 interface ScenesSectionProps {
+  projectType?: ProjectType;
+  episodes?: EpisodeItem[];
+  onEpisodesChange?: (next: EpisodeItem[]) => void;
   scenes: SceneItem[];
   characters: Character[];
   onChange: (next: SceneItem[]) => void;
@@ -39,16 +53,54 @@ function tagBadgeClasses(tag: SceneTag) {
 }
 
 export const ScenesSection: React.FC<ScenesSectionProps> = ({
+  projectType = 'film',
+  episodes = [],
+  onEpisodesChange,
   scenes,
   characters,
   onChange,
   onNext,
 }) => {
+  const { t } = useI18n();
+  const isSeries = projectType === 'series';
+  const [selectedEpId, setSelectedEpId] = useState<string>('all');
   const [expandedId, setExpandedId] = useState<string | null>(scenes[0]?.id ?? null);
+
+  const visibleScenes =
+    isSeries && selectedEpId !== 'all'
+      ? scenes.filter((s) => s.episodeId === selectedEpId)
+      : scenes;
+
+  const addEpisode = () => {
+    if (!onEpisodesChange) return;
+    const nextNum = episodes.length + 1;
+    const code = `EP${String(nextNum).padStart(2, '0')}`;
+    const item: EpisodeItem = {
+      id: uid('ep'),
+      code,
+      title: `${t('حلقة', 'Episode')} ${nextNum}`,
+      status: 'كتابة',
+    };
+    onEpisodesChange([...episodes, item]);
+    setSelectedEpId(item.id);
+  };
+
+  const updateEpisode = (id: string, patch: Partial<EpisodeItem>) => {
+    if (!onEpisodesChange) return;
+    onEpisodesChange(episodes.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)));
+  };
+
+  const deleteEpisode = (id: string) => {
+    if (!onEpisodesChange) return;
+    if (!window.confirm(t('حذف هذه الحلقة؟ ستبقى المشاهد بدون حذف.', 'Delete this episode? Scenes will remain unlinked.'))) return;
+    onEpisodesChange(episodes.filter((ep) => ep.id !== id));
+    if (selectedEpId === id) setSelectedEpId('all');
+  };
 
   const addScene = (asHook = false) => {
     const item: SceneItem = {
       id: uid('scene'),
+      episodeId: isSeries && selectedEpId !== 'all' ? selectedEpId : episodes[0]?.id,
       title: asHook ? 'افتتاحية خاطفة (Hook)' : `مشهد جديد ${scenes.length + 1}`,
       tag: asHook ? 'هووك (Hook)' : 'مشهد عادي',
       setting: 'داخلي',
@@ -127,8 +179,101 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
         </div>
       </div>
 
+      {/* Series Episodes Bar */}
+      {isSeries && (
+        <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-sky-400">
+              <Tv className="w-4 h-4" />
+              {t('الحلقات (Episodes)', 'Episodes')} ({episodes.length})
+            </div>
+            <button
+              type="button"
+              onClick={addEpisode}
+              className="px-3 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-xs font-semibold flex items-center gap-1 transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {t('حلقة جديدة', 'New Episode')}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedEpId('all')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                selectedEpId === 'all'
+                  ? 'bg-sky-400 text-zinc-950 border-sky-400'
+                  : 'border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-300 hover:border-sky-400'
+              }`}
+            >
+              {t(`كل الحلقات (${scenes.length})`, `All Episodes (${scenes.length})`)}
+            </button>
+            {episodes.map((ep) => {
+              const count = scenes.filter((s) => s.episodeId === ep.id).length;
+              const active = selectedEpId === ep.id;
+              return (
+                <button
+                  key={ep.id}
+                  type="button"
+                  onClick={() => setSelectedEpId(ep.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-studio-yellow text-zinc-950 border-studio-yellow'
+                      : 'border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-studio-yellow'
+                  }`}
+                >
+                  <span className="font-mono">{ep.code}</span>
+                  <span>·</span>
+                  <span>{ep.title}</span>
+                  <span className="opacity-70">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {selectedEpId !== 'all' && (() => {
+            const ep = episodes.find((e) => e.id === selectedEpId);
+            if (!ep) return null;
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-sky-500/20">
+                <input
+                  dir="ltr"
+                  value={ep.code}
+                  onChange={(e) => updateEpisode(ep.id, { code: e.target.value })}
+                  className="sm:col-span-2 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1.5 text-xs font-mono"
+                />
+                <input
+                  value={ep.title}
+                  onChange={(e) => updateEpisode(ep.id, { title: e.target.value })}
+                  placeholder={t('عنوان الحلقة', 'Episode title')}
+                  className="sm:col-span-6 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1.5 text-xs"
+                />
+                <select
+                  value={ep.status}
+                  onChange={(e) => updateEpisode(ep.id, { status: e.target.value as EpisodeStatus })}
+                  className="sm:col-span-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-2.5 py-1.5 text-xs"
+                >
+                  <option value="كتابة">{t('كتابة', 'Writing')}</option>
+                  <option value="ستوري بورد">{t('ستوري بورد', 'Storyboard')}</option>
+                  <option value="قيد الإنتاج">{t('قيد الإنتاج', 'In Production')}</option>
+                  <option value="مكتمل">{t('مكتمل', 'Done')}</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => deleteEpisode(ep.id)}
+                  className="sm:col-span-1 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 flex items-center justify-center py-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       <div className="space-y-4">
-        {scenes.map((scene, idx) => {
+        {visibleScenes.map((scene, idx) => {
           const isOpen = expandedId === scene.id;
           const sceneTag: SceneTag = scene.tag ?? 'مشهد عادي';
           const isHook = sceneTag === 'هووك (Hook)';
@@ -261,6 +406,27 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {isSeries && episodes.length > 0 && (
+                      <div className="md:col-span-2 space-y-1">
+                        <label className="text-xs text-sky-400 font-semibold">
+                          {t('الحلقة التابعة', 'Episode')}
+                        </label>
+                        <select
+                          value={scene.episodeId ?? ''}
+                          onChange={(e) =>
+                            updateScene(scene.id, { episodeId: e.target.value || undefined })
+                          }
+                          className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm"
+                        >
+                          <option value="">{t('غير مرتبط بحلقة', 'Unassigned')}</option>
+                          {episodes.map((ep) => (
+                            <option key={ep.id} value={ep.id}>
+                              {ep.code} — {ep.title}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <label className="text-xs text-zinc-500 dark:text-zinc-400">الموقع</label>
                       <input

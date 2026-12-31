@@ -311,6 +311,29 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'list_episodes',
+    description: 'List episodes for a series project.',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_episode',
+    description: 'Create a new episode and switch the project to series mode automatically.',
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        projectId: { type: 'string' },
+        code: { type: 'string' },
+        title: { type: 'string' },
+        status: { type: 'string', enum: ['كتابة', 'ستوري بورد', 'قيد الإنتاج', 'مكتمل'] },
+        summary: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'create_scene',
     description: 'Create a new scene (or opening Hook scene if tag is هووك (Hook)).',
     inputSchema: {
@@ -318,6 +341,7 @@ const TOOL_DEFINITIONS = [
       required: ['title'],
       properties: {
         projectId: { type: 'string' },
+        episodeId: { type: 'string' },
         title: { type: 'string' },
         tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
         setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
@@ -341,6 +365,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         projectId: { type: 'string' },
         sceneId: { type: 'string' },
+        episodeId: { type: 'string' },
         title: { type: 'string' },
         tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
         setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
@@ -399,6 +424,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         projectId: { type: 'string' },
         sceneId: { type: 'string' },
+        episodeId: { type: 'string' },
         title: { type: 'string' },
         shotType: { type: 'string' },
         cameraMovement: { type: 'string' },
@@ -696,11 +722,32 @@ async function executeTool(
     case 'list_scenes':
       return arrayOf(project, 'scenes');
 
+    case 'list_episodes':
+      return arrayOf(project, 'episodes');
+
+    case 'create_episode': {
+      assertCanEdit(project);
+      const eps = arrayOf(project, 'episodes');
+      const nextNum = eps.length + 1;
+      const episode: JsonObj = {
+        id: uid('ep'),
+        code: typeof args.code === 'string' && args.code.trim() ? args.code.trim() : `EP${String(nextNum).padStart(2, '0')}`,
+        title: String(args.title),
+        status: typeof args.status === 'string' ? args.status : 'كتابة',
+        summary: typeof args.summary === 'string' ? args.summary : '',
+      };
+      project.projectType = 'series';
+      project.episodes = [...eps, episode];
+      await saveAndSync();
+      return { ok: true, episode };
+    }
+
     case 'create_scene': {
       assertCanEdit(project);
       const tag = typeof args.tag === 'string' ? args.tag : 'مشهد عادي';
       const scene: JsonObj = {
         id: uid('scene'),
+        ...(typeof args.episodeId === 'string' ? { episodeId: args.episodeId } : {}),
         title: String(args.title),
         tag,
         setting: String(args.setting ?? 'داخلي'),
@@ -725,7 +772,7 @@ async function executeTool(
       const idx = list.findIndex((s) => s.id === args.sceneId);
       if (idx === -1) throw new Error('المشهد غير موجود.');
       const next = { ...list[idx] };
-      for (const k of ['title', 'tag', 'setting', 'timeOfDay', 'location', 'lighting', 'summary', 'action', 'dialogue', 'props', 'characterIds']) {
+      for (const k of ['episodeId', 'title', 'tag', 'setting', 'timeOfDay', 'location', 'lighting', 'summary', 'action', 'dialogue', 'props', 'characterIds']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
       list[idx] = next;

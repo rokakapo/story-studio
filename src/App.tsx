@@ -17,6 +17,7 @@ import {
 import {
   AuthSession,
   FilmProject,
+  ProjectType,
   StudioDatabase,
   StudioTab,
 } from './types';
@@ -250,11 +251,12 @@ export default function App() {
     });
   };
 
-  const createProject = (title: string) => {
+  const createProject = (title: string, projectType: ProjectType = 'film') => {
     const newProj: FilmProject = {
       id: uid('proj'),
       title,
-      subtitle: 'مشروع فيلم جديد',
+      subtitle: projectType === 'series' ? 'مشروع مسلسل جديد' : 'مشروع فيلم جديد',
+      projectType,
       archived: false,
       updatedAt: new Date().toISOString(),
       idea: {
@@ -264,9 +266,13 @@ export default function App() {
         tone: '',
         synopsis: '',
         aspectRatio: '16:9',
-        targetDuration: '10 دقائق',
+        targetDuration: projectType === 'series' ? '30 دقيقة / حلقة' : '10 دقائق',
         visualKeywords: [],
       },
+      episodes:
+        projectType === 'series'
+          ? [{ id: uid('ep'), code: 'EP01', title: 'الحلقة الأولى', status: 'كتابة' }]
+          : [],
       characters: [],
       scenes: [],
       shots: [],
@@ -610,6 +616,28 @@ export default function App() {
                 size={Math.max(8, Math.min(28, (activeProject.title || '').length + 2))}
                 className="text-xl font-bold bg-transparent border-b border-transparent focus:border-studio-yellow focus:outline-none truncate max-w-xs sm:max-w-sm"
               />
+              <button
+                type="button"
+                title={t('تبديل بين فيلم ومسلسل', 'Switch between Film and Series')}
+                onClick={() =>
+                  updateProject({
+                    projectType: activeProject.projectType === 'series' ? 'film' : 'series',
+                    episodes:
+                      activeProject.projectType === 'series'
+                        ? activeProject.episodes
+                        : activeProject.episodes?.length
+                          ? activeProject.episodes
+                          : [{ id: uid('ep'), code: 'EP01', title: 'الحلقة الأولى', status: 'كتابة' }],
+                  })
+                }
+                className={`text-[11px] font-semibold px-2 py-0.5 rounded border transition shrink-0 ${
+                  activeProject.projectType === 'series'
+                    ? 'bg-sky-500/15 border-sky-500/40 text-sky-400'
+                    : 'bg-zinc-100 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:border-studio-yellow'
+                }`}
+              >
+                {activeProject.projectType === 'series' ? t('مسلسل', 'Series') : t('فيلم', 'Film')}
+              </button>
               <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hidden sm:inline shrink-0">
                 {activeProject.idea.aspectRatio}
               </span>
@@ -712,6 +740,9 @@ export default function App() {
 
           {activeTab === 'scenes' && (
             <ScenesSection
+              projectType={activeProject.projectType}
+              episodes={activeProject.episodes}
+              onEpisodesChange={(episodes) => updateProject({ episodes })}
               scenes={activeProject.scenes}
               characters={activeProject.characters}
               onChange={(scenes) => updateProject({ scenes })}
@@ -721,6 +752,8 @@ export default function App() {
 
           {activeTab === 'storyboard' && (
             <StoryboardSection
+              projectType={activeProject.projectType}
+              episodes={activeProject.episodes}
               scenes={activeProject.scenes}
               shots={activeProject.shots}
               onChange={(shots) => updateProject({ shots })}

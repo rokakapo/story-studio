@@ -10,10 +10,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CameraMovement, SceneItem, ShotType, StoryboardShot } from '../types';
+import { CameraMovement, EpisodeItem, ProjectType, SceneItem, ShotType, StoryboardShot } from '../types';
 import { uid } from '../lib/storage';
 
 interface StoryboardSectionProps {
+  projectType?: ProjectType;
+  episodes?: EpisodeItem[];
   scenes: SceneItem[];
   shots: StoryboardShot[];
   onChange: (next: StoryboardShot[]) => void;
@@ -40,18 +42,31 @@ const MOVEMENTS: CameraMovement[] = [
 ];
 
 export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
+  projectType = 'film',
+  episodes = [],
   scenes,
   shots,
   onChange,
 }) => {
+  const isSeries = projectType === 'series';
+  const [filterEpId, setFilterEpId] = useState<string>('all');
   const [filterSceneId, setFilterSceneId] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const [isAnimaticOpen, setIsAnimaticOpen] = useState(false);
   const [animaticIndex, setAnimaticIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
 
-  const visibleShots =
-    filterSceneId === 'all' ? shots : shots.filter((s) => s.sceneId === filterSceneId);
+  const episodeScenes =
+    isSeries && filterEpId !== 'all'
+      ? scenes.filter((s) => s.episodeId === filterEpId)
+      : scenes;
+  const allowedSceneIds = new Set(episodeScenes.map((s) => s.id));
+
+  const visibleShots = shots.filter((s) => {
+    if (isSeries && filterEpId !== 'all' && !allowedSceneIds.has(s.sceneId)) return false;
+    if (filterSceneId !== 'all' && s.sceneId !== filterSceneId) return false;
+    return true;
+  });
 
   const totalSeconds = visibleShots.reduce((acc, s) => acc + (s.durationSec || 0), 0);
 
@@ -129,6 +144,25 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSeries && episodes.length > 0 && (
+            <select
+              value={filterEpId}
+              onChange={(e) => {
+                setFilterEpId(e.target.value);
+                setFilterSceneId('all');
+                setAnimaticIndex(0);
+              }}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 px-3 py-2 text-sm font-semibold"
+            >
+              <option value="all">كل الحلقات</option>
+              {episodes.map((ep) => (
+                <option key={ep.id} value={ep.id}>
+                  {ep.code} — {ep.title}
+                </option>
+              ))}
+            </select>
+          )}
+
           <select
             value={filterSceneId}
             onChange={(e) => {
@@ -137,8 +171,8 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
             }}
             className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm"
           >
-            <option value="all">كل المشاهد ({shots.length})</option>
-            {scenes.map((scene, i) => (
+            <option value="all">كل المشاهد ({episodeScenes.length})</option>
+            {episodeScenes.map((scene, i) => (
               <option key={scene.id} value={scene.id}>
                 مشهد {i + 1}: {scene.title}
               </option>

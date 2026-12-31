@@ -14,7 +14,7 @@ import {
   Trash2,
   UserCog,
 } from 'lucide-react';
-import { AuthSession, FilmProject } from '../types';
+import { AuthSession, FilmProject, ProjectType } from '../types';
 import { useI18n } from '../lib/i18n';
 
 interface SidebarProps {
@@ -23,7 +23,7 @@ interface SidebarProps {
   darkMode: boolean;
   auth?: AuthSession | null;
   onSelectProject: (id: string) => void;
-  onCreateProject: (title: string) => void;
+  onCreateProject: (title: string, projectType?: ProjectType) => void;
   onToggleArchive: (id: string) => void;
   onDeleteProject: (id: string) => void;
   onToggleTheme: () => void;
@@ -48,6 +48,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [newType, setNewType] = useState<ProjectType>('film');
   const [isAdding, setIsAdding] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [appVersion, setAppVersion] = useState<string>('');
@@ -97,8 +98,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault();
     const cleaned = newTitle.trim();
     if (!cleaned) return;
-    onCreateProject(cleaned);
+    onCreateProject(cleaned, newType);
     setNewTitle('');
+    setNewType('film');
     setIsAdding(false);
   };
 
@@ -159,9 +161,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
               autoFocus
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder={t('اسم الفيلم أو المشروع...', 'Film or project title...')}
+              placeholder={t('اسم الفيلم أو المسلسل...', 'Film or series title...')}
               className="w-full bg-zinc-950 border border-zinc-700 rounded px-2.5 py-1.5 text-sm text-white focus:outline-none focus:border-studio-yellow"
             />
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setNewType('film')}
+                className={`py-1 rounded text-[11px] font-semibold border transition ${
+                  newType === 'film'
+                    ? 'bg-studio-yellow/20 border-studio-yellow text-studio-yellow'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                }`}
+              >
+                {t('فيلم', 'Film')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewType('series')}
+                className={`py-1 rounded text-[11px] font-semibold border transition ${
+                  newType === 'series'
+                    ? 'bg-studio-yellow/20 border-studio-yellow text-studio-yellow'
+                    : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
+                }`}
+              >
+                {t('مسلسل', 'Series')}
+              </button>
+            </div>
             <div className="flex gap-2">
               <button
                 type="submit"
@@ -236,12 +262,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm truncate">{project.title}</div>
-                    <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
-                      {t(
-                        `${project.scenes.length} مشاهد · ${project.shots.length} لقطة · ${project.characters.length} شخصيات`,
-                        `${project.scenes.length} scenes · ${project.shots.length} shots · ${project.characters.length} chars`
+                    <div className="font-semibold text-sm truncate flex items-center gap-1.5">
+                      <span className="truncate">{project.title}</span>
+                      {project.projectType === 'series' && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">
+                          {t('مسلسل', 'Series')}
+                        </span>
                       )}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                      {project.projectType === 'series'
+                        ? t(
+                            `${(project.episodes ?? []).length} حلقات · ${project.scenes.length} مشاهد · ${project.shots.length} لقطة`,
+                            `${(project.episodes ?? []).length} eps · ${project.scenes.length} scenes · ${project.shots.length} shots`
+                          )
+                        : t(
+                            `${project.scenes.length} مشاهد · ${project.shots.length} لقطة · ${project.characters.length} شخصيات`,
+                            `${project.scenes.length} scenes · ${project.shots.length} shots · ${project.characters.length} chars`
+                          )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition shrink-0">

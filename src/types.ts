@@ -96,8 +96,20 @@ export interface Character {
   sheet?: CharacterSheet;
 }
 
+export type ProjectType = 'film' | 'series';
+export type EpisodeStatus = 'كتابة' | 'ستوري بورد' | 'قيد الإنتاج' | 'مكتمل';
+
+export interface EpisodeItem {
+  id: string;
+  code: string; // e.g. EP01
+  title: string;
+  status: EpisodeStatus;
+  summary?: string;
+}
+
 export interface SceneItem {
   id: string;
+  episodeId?: string;
   title: string;
   tag?: SceneTag;
   setting: SettingType;
@@ -154,10 +166,12 @@ export interface FilmProject {
   id: string;
   title: string;
   subtitle: string;
+  projectType?: ProjectType;
   archived: boolean;
   updatedAt: string;
   myRole?: string;
   idea: IdeaData;
+  episodes?: EpisodeItem[];
   characters: Character[];
   scenes: SceneItem[];
   shots: StoryboardShot[];
