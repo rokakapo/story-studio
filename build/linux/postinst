@@ -2,8 +2,16 @@
 set -e
 
 APP_DIR="/opt/story-studio-desktop"
-if [ -d "/opt/Story Studio" ] && [ ! -d "$APP_DIR" ]; then
+
+# Always replace APP_DIR with the newly unpacked "/opt/Story Studio"
+if [ -d "/opt/Story Studio" ]; then
+  rm -rf "$APP_DIR"
   mv "/opt/Story Studio" "$APP_DIR"
+fi
+
+# Clean legacy folder created by older manual rename
+if [ -d "/opt/story-studio" ]; then
+  rm -rf "/opt/story-studio"
 fi
 
 if [ -d "$APP_DIR" ]; then
