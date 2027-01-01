@@ -38,6 +38,8 @@ const KEY_SECTION: Record<string, Section> = {
   episodes: 'scenes',
   shots: 'storyboard',
   shotFolders: 'storyboard',
+  rootItems: 'storyboard',
+  episodeFolders: 'storyboard',
   prompts: 'prompts',
   files: 'files',
   team: 'team',

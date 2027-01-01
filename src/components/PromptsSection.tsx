@@ -30,6 +30,8 @@ interface PromptsSectionProps {
   workerUrl: string;
   // Functional update so async uploads never overwrite newer edits
   onUpdate: (projectId: string, fn: (p: FilmProject) => Partial<FilmProject>) => void;
+  // Show a single prompt (inside the folder popup)
+  onlyId?: string;
 }
 
 interface ResolvedRef {
@@ -113,6 +115,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
   auth,
   workerUrl,
   onUpdate,
+  onlyId,
 }) => {
   const { t } = useI18n();
   const prompts = project.prompts ?? [];
@@ -276,6 +279,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {!onlyId && (
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold flex items-center gap-2">
@@ -297,6 +301,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
           {t('برومبت جديد', 'New prompt')}
         </button>
       </div>
+      )}
 
       {error && <div className="text-sm text-rose-500">{error}</div>}
 
@@ -306,7 +311,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
         </div>
       )}
 
-      {prompts.map((p) => (
+      {prompts.filter((p) => !onlyId || p.id === onlyId).map((p) => (
         <div
           key={p.id}
           className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-4 space-y-3"

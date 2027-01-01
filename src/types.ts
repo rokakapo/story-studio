@@ -124,7 +124,16 @@ export interface SceneItem {
   characterIds: string[];
 }
 
+export type FolderItemKind = 'scene' | 'prompt' | 'audio';
+
+export interface FolderItem {
+  id: string;
+  kind: FolderItemKind;
+  refId: string;
+}
+
 export interface ShotFolder {
+  items?: FolderItem[];
   id: string;
   name: string;
   parentId?: string;
@@ -204,6 +213,9 @@ export interface FilmProject {
   scenes: SceneItem[];
   shots: StoryboardShot[];
   shotFolders?: ShotFolder[];
+  rootItems?: FolderItem[];
+  // Episodes that already got their folder (so a deleted folder is not recreated)
+  episodeFolders?: string[];
   team: TeamMember[];
   files: ProjectFile[];
   prompts?: PromptItem[];

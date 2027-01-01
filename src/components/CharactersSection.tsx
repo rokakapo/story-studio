@@ -193,7 +193,7 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
               onClick={onNext}
               className="px-4 py-1.5 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-semibold text-xs transition"
             >
-              التالي: المشاهد والحركة ←
+              التالي: الستوري بورد ←
             </button>
           </div>
         </div>

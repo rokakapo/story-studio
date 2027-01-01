@@ -8,11 +8,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RefreshCw,
-  ScrollText,
   Sparkles,
   Users,
   Users2,
-  Wand2,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -33,11 +31,9 @@ import {
 import { Sidebar } from './components/Sidebar';
 import { IdeaSection } from './components/IdeaSection';
 import { CharactersSection } from './components/CharactersSection';
-import { ScenesSection } from './components/ScenesSection';
 import { StoryboardSection } from './components/StoryboardSection';
 import { TeamSection } from './components/TeamSection';
 import { FilesSection } from './components/FilesSection';
-import { PromptsSection } from './components/PromptsSection';
 import { AuthModal } from './components/AuthModal';
 import { WebLanding } from './components/WebLanding';
 import { InviteAcceptModal } from './components/InviteAcceptModal';
@@ -52,17 +48,15 @@ import { canEdit, canEditKey, Section } from './lib/permissions';
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
   { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
   { id: 'characters', label: 'الشخصيات', step: 2, icon: <Users className="w-4 h-4" /> },
-  { id: 'scenes', label: 'المشاهد والحركة', step: 3, icon: <ScrollText className="w-4 h-4" /> },
-  { id: 'storyboard', label: 'الستوري بورد', step: 4, icon: <Camera className="w-4 h-4" /> },
-  { id: 'prompts', label: 'البرومبت', step: 5, icon: <Wand2 className="w-4 h-4" /> },
-  { id: 'files', label: 'الملفات', step: 6, icon: <FolderOpen className="w-4 h-4" /> },
-  { id: 'team', label: 'فريق العمل', step: 7, icon: <Users2 className="w-4 h-4" /> },
+  { id: 'storyboard', label: 'الستوري بورد', step: 3, icon: <Camera className="w-4 h-4" /> },
+  { id: 'files', label: 'الملفات', step: 4, icon: <FolderOpen className="w-4 h-4" /> },
+  { id: 'team', label: 'فريق العمل', step: 5, icon: <Users2 className="w-4 h-4" /> },
 ];
 
 export default function App() {
   const { t, isRTL } = useI18n();
   const [db, setDb] = useState<StudioDatabase | null>(null);
-  const [activeTab, setActiveTab] = useState<StudioTab>('scenes');
+  const [activeTab, setActiveTab] = useState<StudioTab>('storyboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showMcpModal, setShowMcpModal] = useState(false);
@@ -806,18 +800,6 @@ export default function App() {
               characters={activeProject.characters}
               scenes={activeProject.scenes}
               onChange={(characters) => updateProject({ characters })}
-              onNext={() => setActiveTab('scenes')}
-            />
-          )}
-
-          {activeTab === 'scenes' && (
-            <ScenesSection
-              projectType={activeProject.projectType}
-              episodes={activeProject.episodes}
-              onEpisodesChange={(episodes) => updateProject({ episodes })}
-              scenes={activeProject.scenes}
-              characters={activeProject.characters}
-              onChange={(scenes) => updateProject({ scenes })}
               onNext={() => setActiveTab('storyboard')}
             />
           )}
@@ -825,29 +807,12 @@ export default function App() {
           {activeTab === 'storyboard' && (
             <StoryboardSection
               key={activeProject.id}
-              projectId={activeProject.id}
-              initialFolderId={
-                folderLink?.projectId === activeProject.id ? folderLink.folderId : undefined
-              }
-              projectTitle={activeProject.title}
-              folders={activeProject.shotFolders}
-              onFoldersChange={(shotFolders, shots) =>
-                updateProject(shots ? { shotFolders, shots } : { shotFolders })
-              }
-              projectType={activeProject.projectType}
-              episodes={activeProject.episodes}
-              scenes={activeProject.scenes}
-              shots={activeProject.shots}
-              onChange={(shots) => updateProject({ shots })}
-            />
-          )}
-
-          {activeTab === 'prompts' && (
-            <PromptsSection
-              key={activeProject.id}
               project={activeProject}
               auth={db.auth}
               workerUrl={db.cloudflare.workerUrl}
+              initialFolderId={
+                folderLink?.projectId === activeProject.id ? folderLink.folderId : undefined
+              }
               onUpdate={updateProjectWith}
             />
           )}
