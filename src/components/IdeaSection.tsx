@@ -1,14 +1,24 @@
 import React, { useState } from 'react';
-import { Clapperboard, Flame, Plus, Sparkles, X } from 'lucide-react';
-import { IdeaData } from '../types';
+import { Clapperboard, Plus, Sparkles, X } from 'lucide-react';
+import { IdeaData, ProjectType } from '../types';
+
+// w/h: size in px of the preview frame, kept to the real ratio
+const RATIOS: Array<{ value: IdeaData['aspectRatio']; label: string; w: number; h: number }> = [
+  { value: '2.39:1', label: 'سينمائي عريض', w: 48, h: 20 },
+  { value: '16:9', label: 'قياسي HD', w: 48, h: 27 },
+  { value: '4:3', label: 'كلاسيكي', w: 44, h: 33 },
+  { value: '9:16', label: 'عمودي Reels', w: 22, h: 39 },
+];
 
 interface IdeaSectionProps {
   idea: IdeaData;
+  projectType: ProjectType;
+  onTypeChange: (type: ProjectType) => void;
   onChange: (next: IdeaData) => void;
   onNext: () => void;
 }
 
-export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, onChange, onNext }) => {
+export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, projectType, onTypeChange, onChange, onNext }) => {
   const [keyword, setKeyword] = useState('');
 
   const addKeyword = (e: React.FormEvent) => {
@@ -58,25 +68,32 @@ export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, onChange, onNext
         />
       </div>
 
-      {/* Hook */}
-      <div className="rounded-xl border border-orange-400/40 bg-orange-500/5 dark:bg-orange-500/10 p-5 space-y-2">
-        <label className="text-sm font-semibold flex items-center gap-1.5 text-orange-600 dark:text-orange-400">
-          <Flame className="w-4 h-4" />
-          الخطاف الافتتاحي (Hook — أول 3 إلى 15 ثانية)
-        </label>
-        <textarea
-          rows={2}
-          value={idea.hook ?? ''}
-          onChange={(e) => onChange({ ...idea, hook: e.target.value })}
-          placeholder="ما هي اللقطة أو اللحظة الخاطفة التي ستجذب المشاهد فوراً في البداية (Cold Open)؟"
-          className="w-full rounded-lg border border-orange-300/60 dark:border-orange-500/30 bg-white dark:bg-zinc-950 p-3 text-sm leading-relaxed focus:outline-none focus:border-orange-400"
-        />
-      </div>
-
       {/* Metadata grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="md:col-span-2 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-4 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm font-semibold">نوع العمل</span>
+          <div className="flex gap-2">
+            {(['film', 'series'] as const).map((type) => (
+              <button
+                data-edit
+                key={type}
+                type="button"
+                aria-pressed={projectType === type}
+                onClick={() => onTypeChange(type)}
+                className={`px-5 py-1.5 rounded-lg border text-sm font-semibold transition ${
+                  projectType === type
+                    ? 'border-studio-yellow bg-studio-yellow/10'
+                    : 'border-zinc-300 dark:border-zinc-700 text-zinc-500'
+                }`}
+              >
+                {type === 'film' ? 'فيلم' : 'مسلسل'}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-4 space-y-2">
-          <label className="block text-sm font-semibold">نوع الفيلم (Genre)</label>
+          <label className="block text-sm font-semibold">التصنيف (Genre)</label>
           <input
             type="text"
             value={idea.genre}
@@ -110,18 +127,37 @@ export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, onChange, onNext
             <Clapperboard className="w-4 h-4 text-studio-yellow" />
             أبعاد الكادر (Aspect Ratio)
           </label>
-          <select
-            value={idea.aspectRatio}
-            onChange={(e) =>
-              onChange({ ...idea, aspectRatio: e.target.value as IdeaData['aspectRatio'] })
-            }
-            className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm focus:outline-none focus:border-studio-yellow"
-          >
-            <option value="2.39:1">2.39:1 — سينمائي عريض (Anamorphic)</option>
-            <option value="16:9">16:9 — قياسي (HD / YouTube)</option>
-            <option value="4:3">4:3 — كلاسيكي فني</option>
-            <option value="9:16">9:16 — عمودي (Reels / Shorts)</option>
-          </select>
+          <div className="grid grid-cols-2 gap-2">
+            {RATIOS.map(({ value, label, w, h }) => (
+              <button
+                data-edit
+                key={value}
+                type="button"
+                aria-pressed={idea.aspectRatio === value}
+                onClick={() => onChange({ ...idea, aspectRatio: value })}
+                className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 text-start transition ${
+                  idea.aspectRatio === value
+                    ? 'border-studio-yellow bg-studio-yellow/10'
+                    : 'border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow/60'
+                }`}
+              >
+                {/* Frame drawn to the real ratio, with thirds guides like a viewfinder */}
+                <span className="flex w-12 h-10 shrink-0 items-center justify-center">
+                  <span
+                    style={{ width: w, height: h }}
+                    className="relative block rounded-sm border-2 border-current bg-current/10"
+                  >
+                    <span className="absolute inset-y-0 left-1/3 right-1/3 border-x border-current opacity-30" />
+                    <span className="absolute inset-x-0 top-1/3 bottom-1/3 border-y border-current opacity-30" />
+                  </span>
+                </span>
+                <span className="min-w-0">
+                  <span dir="ltr" className="block text-sm font-bold text-start">{value}</span>
+                  <span className="block text-[11px] text-zinc-500 dark:text-zinc-400">{label}</span>
+                </span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

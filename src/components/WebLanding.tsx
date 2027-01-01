@@ -52,10 +52,10 @@ export const WebLanding: React.FC<WebLandingProps> = ({ onOpenAuth }) => {
   const stages = [
     {
       step: '01',
-      title: t('الفكرة والخطاف الافتتاحي (Hook)', 'Idea & Opening Hook'),
+      title: t('الفكرة والرؤية البصرية', 'Idea & Visual Direction'),
       desc: t(
-        'صياغة الـ Logline والنغمة البصرية وأبعاد الكادر مع خانة مخصصة لأول 15 ثانية تجذب المشاهد.',
-        'Craft your logline, visual tone, aspect ratio, and a dedicated opening hook for the first 15 seconds.'
+        'صياغة الـ Logline والنغمة البصرية ونوع العمل وأبعاد الكادر.',
+        'Craft your logline, visual tone, project type, and aspect ratio.'
       ),
       icon: <Flame className="w-5 h-5 text-orange-400" />,
     },

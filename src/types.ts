@@ -98,19 +98,8 @@ export interface Character {
 }
 
 export type ProjectType = 'film' | 'series';
-export type EpisodeStatus = 'كتابة' | 'ستوري بورد' | 'قيد الإنتاج' | 'مكتمل';
-
-export interface EpisodeItem {
-  id: string;
-  code: string; // e.g. EP01
-  title: string;
-  status: EpisodeStatus;
-  summary?: string;
-}
-
 export interface SceneItem {
   id: string;
-  episodeId?: string;
   title: string;
   tag?: SceneTag;
   setting: SettingType;
@@ -210,14 +199,11 @@ export interface FilmProject {
   updatedAt: string;
   myRole?: string;
   idea: IdeaData;
-  episodes?: EpisodeItem[];
   characters: Character[];
   scenes: SceneItem[];
   shots: StoryboardShot[];
   shotFolders?: ShotFolder[];
   rootItems?: FolderItem[];
-  // Episodes that already got their folder (so a deleted folder is not recreated)
-  episodeFolders?: string[];
   team: TeamMember[];
   files: ProjectFile[];
   prompts?: PromptItem[];

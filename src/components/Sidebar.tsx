@@ -271,15 +271,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       )}
                     </div>
                     <div className="text-[11px] text-zinc-400 mt-0.5 truncate">
-                      {project.projectType === 'series'
-                        ? t(
-                            `${(project.episodes ?? []).length} حلقات · ${project.scenes.length} مشاهد · ${project.shots.length} لقطة`,
-                            `${(project.episodes ?? []).length} eps · ${project.scenes.length} scenes · ${project.shots.length} shots`
-                          )
-                        : t(
-                            `${project.scenes.length} مشاهد · ${project.shots.length} لقطة · ${project.characters.length} شخصيات`,
-                            `${project.scenes.length} scenes · ${project.shots.length} shots · ${project.characters.length} chars`
-                          )}
+                      {t(
+                        `${project.scenes.length} مشاهد · ${project.shots.length} لقطة · ${project.characters.length} شخصيات`,
+                        `${project.scenes.length} scenes · ${project.shots.length} shots · ${project.characters.length} chars`
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition shrink-0">

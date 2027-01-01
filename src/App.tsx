@@ -316,13 +316,9 @@ export default function App() {
         tone: '',
         synopsis: '',
         aspectRatio: '16:9',
-        targetDuration: projectType === 'series' ? '30 دقيقة / حلقة' : '10 دقائق',
+        targetDuration: projectType === 'series' ? '30 دقيقة' : '10 دقائق',
         visualKeywords: [],
       },
-      episodes:
-        projectType === 'series'
-          ? [{ id: uid('ep'), code: 'EP01', title: 'الحلقة الأولى', status: 'كتابة' }]
-          : [],
       characters: [],
       scenes: [],
       shots: [],
@@ -656,17 +652,7 @@ export default function App() {
               <button
                 type="button"
                 title={t('تبديل بين فيلم ومسلسل', 'Switch between Film and Series')}
-                onClick={() =>
-                  updateProject({
-                    projectType: activeProject.projectType === 'series' ? 'film' : 'series',
-                    episodes:
-                      activeProject.projectType === 'series'
-                        ? activeProject.episodes
-                        : activeProject.episodes?.length
-                          ? activeProject.episodes
-                          : [{ id: uid('ep'), code: 'EP01', title: 'الحلقة الأولى', status: 'كتابة' }],
-                  })
-                }
+                onClick={() => updateProject({ projectType: activeProject.projectType === 'series' ? 'film' : 'series' })}
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded border transition shrink-0 ${
                   activeProject.projectType === 'series'
                     ? 'bg-sky-500/15 border-sky-500/40 text-sky-400'
@@ -790,6 +776,8 @@ export default function App() {
           {activeTab === 'idea' && (
             <IdeaSection
               idea={activeProject.idea}
+              projectType={activeProject.projectType ?? 'film'}
+              onTypeChange={(projectType) => updateProject({ projectType })}
               onChange={(idea) => updateProject({ idea })}
               onNext={() => setActiveTab('characters')}
             />

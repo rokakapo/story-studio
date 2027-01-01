@@ -15,7 +15,7 @@ import {
 import { AuthSession, CameraMovement, FilmProject, ShotType, StoryboardShot } from '../types';
 import { DRAG_TYPE, ShotFolders } from './ShotFolders';
 import { ProjectUpdater } from './FolderItemModal';
-import { folderTree, moveBefore, shotsFor } from '../lib/folders';
+import { folderPath, folderTree, moveBefore, shotFolderOf, shotsFor } from '../lib/folders';
 import { canEdit } from '../lib/permissions';
 import { uid } from '../lib/storage';
 
@@ -131,6 +131,8 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
     if (idx === -1) return 'بدون مشهد';
     return `مشهد ${idx + 1}: ${scenes[idx].title}`;
   };
+
+  const pathLabel = (folderId: string) => [project.title, ...folderPath(folders, folderId)].join(' / ');
 
   const statusColor = (status: StoryboardShot['status']) => {
     if (status === 'معتمد') return 'bg-emerald-500/20 text-emerald-400';
@@ -391,20 +393,22 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                   </select>
                 </div>
 
-                {folders.length > 0 && (
-                  <select
-                    value={shot.folderId ?? ''}
-                    onChange={(e) => updateShot(shot.id, { folderId: e.target.value || undefined })}
-                    className="w-full text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5"
-                  >
-                    <option value="">{project.title} (بدون مجلد فرعي)</option>
-                    {folderTree(folders).map(({ folder: f, depth }) => (
-                      <option key={f.id} value={f.id}>
-                        {'— '.repeat(depth)}📁 {f.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {/* The path follows drag & drop; picking another folder moves the shot there */}
+                <select
+                  title="مسار اللقطة"
+                  value={folders.some((f) => f.id === shot.folderId) ? shot.folderId : ''}
+                  onChange={(e) => updateShot(shot.id, { folderId: e.target.value || undefined })}
+                  className="w-full text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5"
+                >
+                  <option value="">
+                    📁 {pathLabel(shotFolderOf(folders, { ...shot, folderId: undefined }))} (حسب المشهد)
+                  </option>
+                  {folderTree(folders).map(({ folder: f }) => (
+                    <option key={f.id} value={f.id}>
+                      📁 {pathLabel(f.id)}
+                    </option>
+                  ))}
+                </select>
 
                 <div className="grid grid-cols-2 gap-2">
                   <select

@@ -21,15 +21,12 @@ import {
   ScrollText,
   Search,
   Trash2,
-  Tv,
   Upload,
   Wand2,
   X,
 } from 'lucide-react';
 import {
   AuthSession,
-  EpisodeItem,
-  EpisodeStatus,
   FilmProject,
   FolderItem,
   FolderItemKind,
@@ -41,12 +38,8 @@ import { uid } from '../lib/storage';
 import { uploadProjectAsset } from '../lib/api';
 import { canEdit } from '../lib/permissions';
 import {
-  addEpisodeFolders,
   arrange,
   copyFolder,
-  episodeFolderId,
-  episodeFolderName,
-  episodeOf,
   folderItem,
   folderTree,
   moveBefore,
@@ -88,8 +81,7 @@ const ICONS: Record<FolderItemKind, React.ReactNode> = {
   file: <FileText className="w-3.5 h-3.5 shrink-0 text-sky-400" />,
 };
 
-type Panel = 'main' | 'color' | 'move' | 'copy' | 'delete' | 'link' | 'episode' | 'add' | FolderItemKind;
-const EPISODE_STATUSES: EpisodeStatus[] = ['كتابة', 'ستوري بورد', 'قيد الإنتاج', 'مكتمل'];
+type Panel = 'main' | 'color' | 'move' | 'copy' | 'delete' | 'link' | 'add' | FolderItemKind;
 
 export const ShotFolders: React.FC<ShotFoldersProps> = ({
   project,
@@ -113,13 +105,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     file: canEdit(project.myRole, 'files'),
   };
   const canAdd = canFolders || Object.values(canKind).some(Boolean);
-  const isSeries = project.projectType === 'series';
-  const episodeIds = (project.episodes ?? []).map((e) => e.id).join();
-
-  useEffect(() => {
-    if (isSeries && canFolders) onUpdate(project.id, addEpisodeFolders);
-  }, [isSeries, canFolders, episodeIds, project.episodeFolders?.length]);
-
   const [searchOpen, setSearchOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -139,10 +124,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
 
   // Names of everything that can be filed; items whose source was deleted are skipped
   const library: Record<FolderItemKind, Array<{ refId: string; name: string }>> = {
-    scene: project.scenes.map((s) => {
-      const episode = project.projectType === 'series' && project.episodes?.find((e) => e.id === s.episodeId);
-      return { refId: s.id, name: episode ? `${episode.code} · ${s.title}` : s.title };
-    }),
+    scene: project.scenes.map((s) => ({ refId: s.id, name: s.title })),
     prompt: (project.prompts ?? []).map((p) => ({ refId: p.id, name: p.title })),
     audio: project.files.filter((f) => f.category === AUDIO).map((f) => ({ refId: f.id, name: f.name })),
     file: project.files.filter((f) => f.category !== AUDIO).map((f) => ({ refId: f.id, name: f.name })),
@@ -181,16 +163,8 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     onUpdate(project.id, (p) => ({ shotFolders: fn(p.shotFolders ?? []) }));
   const patch = (id: string, changes: Partial<ShotFolder>) =>
     saveFolders((list) => list.map((f) => (f.id === id ? { ...f, ...changes } : f)));
-  // A scene filed under an episode folder belongs to that episode
-  const filing = (p: FilmProject, item: FolderItem, target: string | null): Partial<FilmProject> => {
-    const episodeId = target ? episodeOf(p.shotFolders ?? [], target) : undefined;
-    return {
-      ...placeItem(p.shotFolders ?? [], p.rootItems ?? [], item, target),
-      ...(item.kind === 'scene' && episodeId
-        ? { scenes: p.scenes.map((s) => (s.id === item.refId ? { ...s, episodeId } : s)) }
-        : {}),
-    };
-  };
+  const filing = (p: FilmProject, item: FolderItem, target: string | null): Partial<FilmProject> =>
+    placeItem(p.shotFolders ?? [], p.rootItems ?? [], item, target);
   const place = (item: FolderItem, target: string | null) =>
     onUpdate(project.id, (p) => filing(p, item, target));
 
@@ -209,20 +183,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
       if (data.type === 'folder') {
         if (parent === null || data.id === spot || subtreeIds(list, data.id).has(parent)) return {};
         const moved = list.map((f) => (f.id === data.id ? { ...f, parentId: parent || undefined, at: undefined } : f));
-        const next = arrange(moved, roots, parent, data.id, spot, after);
-        if (!next) return {};
-        // Keep the episodes list in the same order as their folders
-        const order = folderTree(next.shotFolders).map((n) => n.folder.id);
-        const episodes = p.episodes ?? [];
-        const withFolder = episodes.filter((e) => order.includes(episodeFolderId(e.id)));
-        const sorted = [...withFolder].sort((a, b) => order.indexOf(episodeFolderId(a.id)) - order.indexOf(episodeFolderId(b.id)));
-        let n = 0;
-        return {
-          ...next,
-          ...(canKind.scene && sorted.some((e, i) => e !== withFolder[i])
-            ? { episodes: episodes.map((e) => (withFolder.includes(e) ? sorted[n++] : e)) }
-            : {}),
-        };
+        return arrange(moved, roots, parent, data.id, spot, after) ?? {};
       }
 
       if (data.type !== 'item') return {};
@@ -252,32 +213,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
       return { shots: next };
     });
 
-  const addEpisode = () => {
-    const id = uid('ep');
-    onUpdate(project.id, (p) => {
-      const number = (p.episodes?.length ?? 0) + 1;
-      const episode: EpisodeItem = {
-        id,
-        code: `EP${String(number).padStart(2, '0')}`,
-        title: `حلقة ${number}`,
-        status: 'كتابة',
-      };
-      return { episodes: [...(p.episodes ?? []), episode] };
-    });
-    onSelect(episodeFolderId(id));
-  };
-
-  const updateEpisode = (id: string, changes: Partial<EpisodeItem>) =>
-    onUpdate(project.id, (p) => {
-      const episodes = (p.episodes ?? []).map((e) => (e.id === id ? { ...e, ...changes } : e));
-      const episode = episodes.find((e) => e.id === id);
-      return {
-        episodes,
-        shotFolders: (p.shotFolders ?? []).map((f) =>
-          episode && f.id === episodeFolderId(id) ? { ...f, name: episodeFolderName(episode) } : f
-        ),
-      };
-    });
   const expand = (id: string) =>
     setCollapsed((prev) => new Set([...prev].filter((x) => x !== id)));
 
@@ -288,7 +223,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
         ...p.scenes,
         {
           id,
-          episodeId: (target ? episodeOf(p.shotFolders ?? [], target) : undefined) ?? p.episodes?.[0]?.id,
           title: `مشهد جديد ${p.scenes.length + 1}`,
           tag: 'مشهد عادي',
           setting: 'داخلي',
@@ -718,8 +652,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     );
   };
 
-  const menuEpisode = menuFolder && project.episodes?.find((e) => episodeFolderId(e.id) === menuFolder.id);
-
   const renderMenu = () => {
     const { panel, id, top, left } = menu!;
     const folder = menuFolder;
@@ -734,10 +666,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           {panel === 'add' && (
             <>
               {canFolders && item('مجلد جديد', <FolderPlus className="w-4 h-4" />, () => startEdit({ parentId: id || undefined }))}
-              {!id && isSeries && canKind.scene && item('حلقة جديدة', <Tv className="w-4 h-4 text-sky-400" />, () => {
-                addEpisode();
-                setMenu(null);
-              })}
               {canKind.scene && item('مشهد', ICONS.scene, go('scene'))}
               {canKind.prompt && item('برومبت', ICONS.prompt, go('prompt'))}
               {canKind.audio && item('مقطع صوتي', ICONS.audio, go('audio'))}
@@ -753,9 +681,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
                     patch(folder.id, { pinned: folder.pinned ? undefined : true });
                     setMenu(null);
                   })}
-                  {menuEpisode
-                    ? canKind.scene && item('بيانات الحلقة', <Tv className="w-4 h-4" />, go('episode'))
-                    : item('تعديل الاسم', <Pencil className="w-4 h-4" />, () => startEdit({ id: folder.id }, folder.name))}
+                  {item('تعديل الاسم', <Pencil className="w-4 h-4" />, () => startEdit({ id: folder.id }, folder.name))}
                   {item('اللون', <Palette className="w-4 h-4" />, go('color'))}
                   {item('إضافة مجلد فرعي', <FolderPlus className="w-4 h-4" />, () => startEdit({ parentId: folder.id }))}
                   {item('نقل إلى', <ArrowRightLeft className="w-4 h-4" />, go('move'))}
@@ -765,17 +691,6 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
               {item('نسخ الرابط', <Link className="w-4 h-4" />, () => void copyLink(folder.id))}
               {canFolders && item('حذف', <Trash2 className="w-4 h-4" />, go('delete'), true)}
             </>
-          )}
-          {menuEpisode && panel === 'episode' && (
-            <div className="p-2 space-y-2 text-xs">
-              <input data-view dir="ltr" value={menuEpisode.code} onChange={(e) => updateEpisode(menuEpisode.id, { code: e.target.value })} className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1 font-mono" />
-              <input data-view value={menuEpisode.title} onChange={(e) => updateEpisode(menuEpisode.id, { title: e.target.value })} placeholder="عنوان الحلقة" className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-transparent px-2 py-1" />
-              <select data-view value={menuEpisode.status} onChange={(e) => updateEpisode(menuEpisode.id, { status: e.target.value as EpisodeStatus })} className="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2 py-1">
-                {EPISODE_STATUSES.map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
-            </div>
           )}
           {folder && panel === 'color' && (
             <div className="grid grid-cols-4 gap-2 p-2">
@@ -811,7 +726,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           {folder && panel === 'delete' && (
             <div className="p-2 space-y-2">
               <p className="text-xs leading-relaxed">
-                حذف المجلد وكل مجلداته الفرعية؟{menuEpisode ? ' وستُحذف الحلقة نفسها.' : ''} اللقطات والمشاهد والبرومبت والصوت لا تُحذف.
+                حذف المجلد وكل مجلداته الفرعية؟ اللقطات والمشاهد والبرومبت والصوت لا تُحذف.
               </p>
               {item(
                 'تأكيد الحذف',
@@ -819,14 +734,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
                 () => {
                   onUpdate(project.id, (p) => {
                     const next = removeFolder(p.shotFolders ?? [], p.shots, folder.id);
-                    const gone = subtreeIds(p.shotFolders ?? [], folder.id);
-                    return {
-                      shotFolders: next.folders,
-                      shots: next.shots,
-                      ...(canKind.scene && p.episodes?.some((e) => gone.has(episodeFolderId(e.id)))
-                        ? { episodes: p.episodes.filter((e) => !gone.has(episodeFolderId(e.id))) }
-                        : {}),
-                    };
+                    return { shotFolders: next.folders, shots: next.shots };
                   });
                   setMenu(null);
                 },

@@ -131,7 +131,6 @@ export interface ActivityChange {
 }
 
 const COLLECTIONS: Record<string, string> = {
-  episodes: 'episode',
   characters: 'character',
   scenes: 'scene',
   shots: 'shot',

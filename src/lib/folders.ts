@@ -1,4 +1,4 @@
-import { EpisodeItem, FilmProject, FolderItem, FolderItemKind, ShotFolder, StoryboardShot } from '../types';
+import { FilmProject, FolderItem, FolderItemKind, ShotFolder, StoryboardShot } from '../types';
 import { uid } from './storage';
 
 export interface FolderNode {
@@ -152,53 +152,33 @@ export function arrange(
   };
 }
 
-// selection: 'all', 'scene:<id>' or a folder id (its own shots plus those of its scenes)
+// Where a shot lives: its own folder, otherwise the folder its scene is filed in ('' = project root)
+export function shotFolderOf(folders: ShotFolder[], shot: StoryboardShot): string {
+  if (shot.folderId && folders.some((f) => f.id === shot.folderId)) return shot.folderId;
+  const sceneItem = `scene-${shot.sceneId}`;
+  return folders.find((f) => f.items?.some((i) => i.id === sceneItem))?.id ?? '';
+}
+
+// Folder names from the top level down to this folder
+export function folderPath(folders: ShotFolder[], id: string): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  let folder = folders.find((f) => f.id === id);
+  while (folder && !seen.has(folder.id)) {
+    seen.add(folder.id);
+    names.unshift(folder.name);
+    const parentId: string | undefined = folder.parentId;
+    folder = folders.find((f) => f.id === parentId);
+  }
+  return names;
+}
+
+// selection: 'all', 'scene:<id>' or a folder id (the shots that live in it or below)
 export function shotsFor(folders: ShotFolder[], shots: StoryboardShot[], selection: string) {
   if (selection === 'all') return shots;
   if (selection.startsWith('scene:')) return shots.filter((s) => s.sceneId === selection.slice(6));
   const ids = subtreeIds(folders, selection);
-  const sceneIds = new Set(
-    folders
-      .filter((f) => ids.has(f.id))
-      .flatMap((f) => f.items ?? [])
-      .filter((i) => i.kind === 'scene')
-      .map((i) => i.refId)
-  );
-  return shots.filter((s) => (s.folderId && ids.has(s.folderId)) || sceneIds.has(s.sceneId));
-}
-
-const EPISODE_PREFIX = 'ep-folder-';
-export const episodeFolderId = (episodeId: string) => `${EPISODE_PREFIX}${episodeId}`;
-export const episodeFolderName = (e: EpisodeItem) => `${e.code} · ${e.title}`;
-
-// The episode a folder belongs to: its own, or the nearest parent's
-export function episodeOf(folders: ShotFolder[], folderId: string): string | undefined {
-  const seen = new Set<string>();
-  let current: string | undefined = folderId;
-  while (current && !seen.has(current)) {
-    if (current.startsWith(EPISODE_PREFIX)) return current.slice(EPISODE_PREFIX.length);
-    seen.add(current);
-    current = folders.find((f) => f.id === current)?.parentId;
-  }
-  return undefined;
-}
-
-// Give every episode of a series a folder holding its unfiled scenes. Runs once per episode.
-export function addEpisodeFolders(p: FilmProject): Partial<FilmProject> {
-  const done = new Set(p.episodeFolders ?? []);
-  const fresh = (p.episodes ?? []).filter((e) => !done.has(e.id));
-  if (p.projectType !== 'series' || !fresh.length) return {};
-  const folders = [...(p.shotFolders ?? [])];
-  const filed = new Set([...(p.rootItems ?? []), ...folders.flatMap((f) => f.items ?? [])].map((i) => i.id));
-  for (const episode of fresh) {
-    const id = episodeFolderId(episode.id);
-    if (folders.some((f) => f.id === id)) continue;
-    const items = p.scenes
-      .filter((s) => s.episodeId === episode.id && !filed.has(`scene-${s.id}`))
-      .map((s) => folderItem('scene', s.id));
-    folders.push({ id, name: episodeFolderName(episode), items });
-  }
-  return { shotFolders: folders, episodeFolders: [...done, ...fresh.map((e) => e.id)] };
+  return shots.filter((s) => ids.has(shotFolderOf(folders, s)));
 }
 
 // Move one scene just before another in the project's scene order

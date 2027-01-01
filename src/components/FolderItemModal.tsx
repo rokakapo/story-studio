@@ -133,15 +133,6 @@ export const FolderItemModal: React.FC<Props> = ({
       <div className={`space-y-3 ${canEdit ? '' : 'read-only'}`}>
         <input value={scene.title} onChange={(e) => patch({ title: e.target.value })} className={`${field} font-semibold`} />
         <div className="flex gap-2">
-          {project.projectType === 'series' && (
-            <select value={scene.episodeId ?? ''} onChange={(e) => patch({ episodeId: e.target.value })} className={field}>
-              {(project.episodes ?? []).map((ep) => (
-                <option key={ep.id} value={ep.id}>
-                  {ep.code} — {ep.title}
-                </option>
-              ))}
-            </select>
-          )}
           <select value={scene.tag ?? 'مشهد عادي'} onChange={(e) => patch({ tag: e.target.value as SceneTag })} className={field}>
             {TAGS.map((s) => (
               <option key={s}>{s}</option>

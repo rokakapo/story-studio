@@ -16,7 +16,6 @@ interface Props {
 const KINDS: Record<string, [string, string]> = {
   project: ['المشروع', 'project'],
   idea: ['الفكرة', 'idea'],
-  episode: ['حلقة', 'episode'],
   character: ['شخصية', 'character'],
   scene: ['مشهد', 'scene'],
   shot: ['لقطة', 'shot'],

@@ -2,6 +2,15 @@ import { nativeImage } from 'electron';
 import * as http from 'node:http';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import {
+  createFolder,
+  deleteFolder,
+  listFolders,
+  moveToFolder,
+  requireFolder,
+  shotsInFolder,
+  updateFolder,
+} from './mcpFolders';
 
 export const MCP_PORT = 47821;
 export const MCP_HOST = '127.0.0.1';
@@ -279,19 +288,21 @@ const TOOL_DEFINITIONS = [
       properties: {
         title: { type: 'string' },
         subtitle: { type: 'string' },
+        projectType: { type: 'string', enum: ['film', 'series'] },
         aspectRatio: { type: 'string', enum: ['16:9', '2.39:1', '4:3', '9:16'] },
       },
     },
   },
   {
     name: 'update_project',
-    description: 'Update a project title or subtitle.',
+    description: 'Update a project title, subtitle, or type (film / series).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
         title: { type: 'string' },
         subtitle: { type: 'string' },
+        projectType: { type: 'string', enum: ['film', 'series'] },
       },
     },
   },
@@ -309,7 +320,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_idea',
-    description: 'Get a project idea, logline, opening hook, genre, tone, and synopsis.',
+    description: 'Get a project idea, logline, genre, tone, and synopsis.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
@@ -317,13 +328,12 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'update_idea',
-    description: 'Update a project idea, logline, hook, genre, tone, synopsis, aspectRatio, targetDuration, or visualKeywords.',
+    description: 'Update a project idea, logline, genre, tone, synopsis, aspectRatio, targetDuration, or visualKeywords.',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
         logline: { type: 'string' },
-        hook: { type: 'string' },
         genre: { type: 'string' },
         tone: { type: 'string' },
         synopsis: { type: 'string' },
@@ -426,29 +436,6 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
-    name: 'list_episodes',
-    description: 'List episodes for a series project.',
-    inputSchema: {
-      type: 'object',
-      properties: { projectId: { type: 'string' } },
-    },
-  },
-  {
-    name: 'create_episode',
-    description: 'Create a new episode and switch the project to series mode automatically.',
-    inputSchema: {
-      type: 'object',
-      required: ['title'],
-      properties: {
-        projectId: { type: 'string' },
-        code: { type: 'string' },
-        title: { type: 'string' },
-        status: { type: 'string', enum: ['كتابة', 'ستوري بورد', 'قيد الإنتاج', 'مكتمل'] },
-        summary: { type: 'string' },
-      },
-    },
-  },
-  {
     name: 'create_scene',
     description: 'Create a new scene (or opening Hook scene if tag is هووك (Hook)).',
     inputSchema: {
@@ -456,7 +443,6 @@ const TOOL_DEFINITIONS = [
       required: ['title'],
       properties: {
         projectId: { type: 'string' },
-        episodeId: { type: 'string' },
         title: { type: 'string' },
         tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
         setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
@@ -480,7 +466,6 @@ const TOOL_DEFINITIONS = [
       properties: {
         projectId: { type: 'string' },
         sceneId: { type: 'string' },
-        episodeId: { type: 'string' },
         title: { type: 'string' },
         tag: { type: 'string', enum: ['هووك (Hook)', 'مشهد عادي', 'ذروة (Climax)', 'خاتمة (Ending)'] },
         setting: { type: 'string', enum: ['داخلي', 'خارجي', 'داخلي/خارجي'] },
@@ -521,12 +506,13 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'list_shots',
-    description: 'List storyboard shots (optionally filtered by sceneId).',
+    description: 'List storyboard shots (optionally filtered by sceneId or folderId, including subfolders).',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
         sceneId: { type: 'string' },
+        folderId: { type: 'string' },
       },
     },
   },
@@ -539,7 +525,7 @@ const TOOL_DEFINITIONS = [
       properties: {
         projectId: { type: 'string' },
         sceneId: { type: 'string' },
-        episodeId: { type: 'string' },
+        folderId: { type: 'string', description: 'Folder of the shot. Empty string = follow its scene.' },
         title: { type: 'string' },
         shotType: { type: 'string' },
         cameraMovement: { type: 'string' },
@@ -565,6 +551,7 @@ const TOOL_DEFINITIONS = [
         projectId: { type: 'string' },
         shotId: { type: 'string' },
         sceneId: { type: 'string' },
+        folderId: { type: 'string', description: 'Folder of the shot. Empty string = follow its scene.' },
         title: { type: 'string' },
         shotType: { type: 'string' },
         cameraMovement: { type: 'string' },
@@ -594,6 +581,18 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'reorder_shots',
+    description: 'Reorder shots. The listed shots swap into their existing positions in the given order.',
+    inputSchema: {
+      type: 'object',
+      required: ['shotIds'],
+      properties: {
+        projectId: { type: 'string' },
+        shotIds: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  {
     name: 'export_shot_list',
     description: 'Export the project shot list as structured Markdown table or JSON.',
     inputSchema: {
@@ -602,6 +601,112 @@ const TOOL_DEFINITIONS = [
         projectId: { type: 'string' },
         format: { type: 'string', enum: ['markdown', 'json'] },
       },
+    },
+  },
+  {
+    name: 'list_folders',
+    description: 'List storyboard folders with their paths, filed items (scenes, prompts, audio, files) and shots.',
+    inputSchema: { type: 'object', properties: { projectId: { type: 'string' } } },
+  },
+  {
+    name: 'create_folder',
+    description: 'Create a storyboard folder, optionally inside another folder.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        projectId: { type: 'string' },
+        name: { type: 'string' },
+        parentId: { type: 'string' },
+        color: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'update_folder',
+    description: 'Rename, recolor, pin, or move a folder. parentId "" moves it to the top level.',
+    inputSchema: {
+      type: 'object',
+      required: ['folderId'],
+      properties: {
+        projectId: { type: 'string' },
+        folderId: { type: 'string' },
+        name: { type: 'string' },
+        color: { type: 'string' },
+        pinned: { type: 'boolean' },
+        parentId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'delete_folder',
+    description: 'Delete a folder and its subfolders. Shots move to the parent; scenes, prompts and files are kept.',
+    inputSchema: {
+      type: 'object',
+      required: ['folderId'],
+      properties: { projectId: { type: 'string' }, folderId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'move_to_folder',
+    description:
+      'File a scene, prompt or file (audio included) in a folder. folderId "" = project root, omitted = unfiled. For shots use update_shot.',
+    inputSchema: {
+      type: 'object',
+      required: ['kind', 'refId'],
+      properties: {
+        projectId: { type: 'string' },
+        kind: { type: 'string', enum: ['scene', 'prompt', 'file'] },
+        refId: { type: 'string' },
+        folderId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'list_prompts',
+    description: 'List the AI generation prompts of a project.',
+    inputSchema: { type: 'object', properties: { projectId: { type: 'string' } } },
+  },
+  {
+    name: 'create_prompt',
+    description: 'Create an AI generation prompt.',
+    inputSchema: {
+      type: 'object',
+      required: ['title'],
+      properties: {
+        projectId: { type: 'string' },
+        title: { type: 'string' },
+        text: { type: 'string' },
+        target: { type: 'string' },
+        aspectRatio: { type: 'string' },
+        shotId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'update_prompt',
+    description: 'Update an AI generation prompt.',
+    inputSchema: {
+      type: 'object',
+      required: ['promptId'],
+      properties: {
+        projectId: { type: 'string' },
+        promptId: { type: 'string' },
+        title: { type: 'string' },
+        text: { type: 'string' },
+        target: { type: 'string' },
+        aspectRatio: { type: 'string' },
+        shotId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'delete_prompt',
+    description: 'Delete an AI generation prompt.',
+    inputSchema: {
+      type: 'object',
+      required: ['promptId'],
+      properties: { projectId: { type: 'string' }, promptId: { type: 'string' } },
     },
   },
   {
@@ -713,6 +818,7 @@ async function executeTool(
       id: p.id,
       title: p.title,
       subtitle: p.subtitle,
+      projectType: p.projectType ?? 'film',
       archived: Boolean(p.archived),
       myRole: p.myRole ?? 'owner',
       sceneCount: arrayOf(p, 'scenes').length,
@@ -728,17 +834,17 @@ async function executeTool(
       id: uid('proj'),
       title: String(args.title ?? '').trim() || 'مشروع جديد',
       subtitle: typeof args.subtitle === 'string' ? args.subtitle : 'مشروع فيلم جديد',
+      projectType: args.projectType === 'series' ? 'series' : 'film',
       archived: false,
       myRole: 'owner',
       updatedAt: now,
       idea: {
         logline: '',
-        hook: '',
         genre: 'دراما',
         tone: '',
         synopsis: '',
         aspectRatio: typeof args.aspectRatio === 'string' ? args.aspectRatio : '16:9',
-        targetDuration: '10 دقائق',
+        targetDuration: args.projectType === 'series' ? '30 دقيقة' : '10 دقائق',
         visualKeywords: [],
       },
       characters: [],
@@ -773,8 +879,15 @@ async function executeTool(
       assertCanEdit(project);
       if (typeof args.title === 'string') project.title = args.title;
       if (typeof args.subtitle === 'string') project.subtitle = args.subtitle;
+      if (args.projectType === 'film' || args.projectType === 'series') project.projectType = args.projectType;
       await saveAndSync();
-      return { ok: true, id: project.id, title: project.title, subtitle: project.subtitle };
+      return {
+        ok: true,
+        id: project.id,
+        title: project.title,
+        subtitle: project.subtitle,
+        projectType: project.projectType ?? 'film',
+      };
 
     case 'archive_project':
       assertCanEdit(project);
@@ -789,7 +902,7 @@ async function executeTool(
       assertCanEdit(project);
       const current = (project.idea as JsonObj) ?? {};
       const next: JsonObj = { ...current };
-      for (const k of ['logline', 'hook', 'genre', 'tone', 'synopsis', 'aspectRatio', 'targetDuration', 'visualKeywords']) {
+      for (const k of ['logline', 'genre', 'tone', 'synopsis', 'aspectRatio', 'targetDuration', 'visualKeywords']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
       project.idea = next;
@@ -865,32 +978,11 @@ async function executeTool(
     case 'list_scenes':
       return arrayOf(project, 'scenes');
 
-    case 'list_episodes':
-      return arrayOf(project, 'episodes');
-
-    case 'create_episode': {
-      assertCanEdit(project);
-      const eps = arrayOf(project, 'episodes');
-      const nextNum = eps.length + 1;
-      const episode: JsonObj = {
-        id: uid('ep'),
-        code: typeof args.code === 'string' && args.code.trim() ? args.code.trim() : `EP${String(nextNum).padStart(2, '0')}`,
-        title: String(args.title),
-        status: typeof args.status === 'string' ? args.status : 'كتابة',
-        summary: typeof args.summary === 'string' ? args.summary : '',
-      };
-      project.projectType = 'series';
-      project.episodes = [...eps, episode];
-      await saveAndSync();
-      return { ok: true, episode };
-    }
-
     case 'create_scene': {
       assertCanEdit(project);
       const tag = typeof args.tag === 'string' ? args.tag : 'مشهد عادي';
       const scene: JsonObj = {
         id: uid('scene'),
-        ...(typeof args.episodeId === 'string' ? { episodeId: args.episodeId } : {}),
         title: String(args.title),
         tag,
         setting: String(args.setting ?? 'داخلي'),
@@ -915,7 +1007,7 @@ async function executeTool(
       const idx = list.findIndex((s) => s.id === args.sceneId);
       if (idx === -1) throw new Error('المشهد غير موجود.');
       const next = { ...list[idx] };
-      for (const k of ['episodeId', 'title', 'tag', 'setting', 'timeOfDay', 'location', 'lighting', 'summary', 'action', 'dialogue', 'props', 'characterIds']) {
+      for (const k of ['title', 'tag', 'setting', 'timeOfDay', 'location', 'lighting', 'summary', 'action', 'dialogue', 'props', 'characterIds']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
       list[idx] = next;
@@ -952,7 +1044,12 @@ async function executeTool(
 
     case 'list_shots': {
       const shots = arrayOf(project, 'shots');
-      return (args.sceneId ? shots.filter((s) => s.sceneId === args.sceneId) : shots).map(publicShot);
+      const byScene = args.sceneId ? shots.filter((s) => s.sceneId === args.sceneId) : shots;
+      const found =
+        typeof args.folderId === 'string' && args.folderId
+          ? shotsInFolder(project, byScene, args.folderId)
+          : byScene;
+      return found.map(publicShot);
     }
 
     case 'create_shot': {
@@ -969,6 +1066,10 @@ async function executeTool(
         audioNote: String(args.audioNote ?? ''),
         status: String(args.status ?? 'مسودة'),
       };
+      if (typeof args.folderId === 'string' && args.folderId) {
+        requireFolder(project, args.folderId);
+        shot.folderId = args.folderId;
+      }
       if (typeof args.imagePath === 'string') shot.imageDataUrl = await loadShotImage(args.imagePath);
       project.shots = [...arrayOf(project, 'shots'), shot];
       const sync = await saveAndSync();
@@ -984,6 +1085,14 @@ async function executeTool(
       for (const k of ['sceneId', 'title', 'shotType', 'cameraMovement', 'lens', 'durationSec', 'description', 'audioNote', 'status']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
+      if (typeof args.folderId === 'string') {
+        if (args.folderId) {
+          requireFolder(project, args.folderId);
+          next.folderId = args.folderId;
+        } else {
+          delete next.folderId;
+        }
+      }
       if (args.removeImage === true) delete next.imageDataUrl;
       if (typeof args.imagePath === 'string') next.imageDataUrl = await loadShotImage(args.imagePath);
       list[idx] = next;
@@ -997,6 +1106,17 @@ async function executeTool(
       project.shots = arrayOf(project, 'shots').filter((s) => s.id !== args.shotId);
       await saveAndSync();
       return { ok: true, deletedId: args.shotId };
+    }
+
+    case 'reorder_shots': {
+      assertCanEdit(project);
+      const shots = arrayOf(project, 'shots');
+      const ids = new Set(Array.isArray(args.shotIds) ? (args.shotIds as string[]) : []);
+      const queue = [...ids].map((id) => shots.find((s) => s.id === id)).filter((s): s is JsonObj => Boolean(s));
+      let n = 0;
+      project.shots = shots.map((s) => (ids.has(String(s.id)) ? queue[n++] : s));
+      const sync = await saveAndSync();
+      return { ok: true, order: arrayOf(project, 'shots').map((s) => s.id), ...sync };
     }
 
     case 'export_shot_list': {
@@ -1017,6 +1137,74 @@ async function executeTool(
         );
       });
       return lines.join('\n');
+    }
+
+    case 'list_folders':
+      return listFolders(project);
+
+    case 'create_folder': {
+      assertCanEdit(project);
+      const folder = createFolder(project, uid('fld'), args);
+      return { ok: true, folder, ...(await saveAndSync()) };
+    }
+
+    case 'update_folder': {
+      assertCanEdit(project);
+      const folder = updateFolder(project, args);
+      return { ok: true, folder, ...(await saveAndSync()) };
+    }
+
+    case 'delete_folder': {
+      assertCanEdit(project);
+      const deletedIds = deleteFolder(project, String(args.folderId));
+      return { ok: true, deletedIds, ...(await saveAndSync()) };
+    }
+
+    case 'move_to_folder': {
+      assertCanEdit(project);
+      const target = typeof args.folderId === 'string' ? args.folderId : null;
+      const item = moveToFolder(project, String(args.kind), String(args.refId), target);
+      return { ok: true, item, folderId: target, ...(await saveAndSync()) };
+    }
+
+    case 'list_prompts':
+      return arrayOf(project, 'prompts');
+
+    case 'create_prompt': {
+      assertCanEdit(project);
+      const idea = (project.idea as JsonObj) ?? {};
+      const prompt: JsonObj = {
+        id: uid('prompt'),
+        title: String(args.title),
+        text: String(args.text ?? ''),
+        target: String(args.target ?? ''),
+        aspectRatio: String(args.aspectRatio ?? idea.aspectRatio ?? '16:9'),
+        ...(typeof args.shotId === 'string' ? { shotId: args.shotId } : {}),
+        refs: [],
+        updatedAt: new Date().toISOString(),
+      };
+      project.prompts = [...arrayOf(project, 'prompts'), prompt];
+      return { ok: true, prompt, ...(await saveAndSync()) };
+    }
+
+    case 'update_prompt': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'prompts');
+      const idx = list.findIndex((p) => p.id === args.promptId);
+      if (idx === -1) throw new Error('البرومبت غير موجود.');
+      const next: JsonObj = { ...list[idx], updatedAt: new Date().toISOString() };
+      for (const k of ['title', 'text', 'target', 'aspectRatio', 'shotId']) {
+        if (args[k] !== undefined) next[k] = args[k];
+      }
+      list[idx] = next;
+      project.prompts = list;
+      return { ok: true, prompt: next, ...(await saveAndSync()) };
+    }
+
+    case 'delete_prompt': {
+      assertCanEdit(project);
+      project.prompts = arrayOf(project, 'prompts').filter((p) => p.id !== args.promptId);
+      return { ok: true, deletedId: args.promptId, ...(await saveAndSync()) };
     }
 
     case 'list_team': {
