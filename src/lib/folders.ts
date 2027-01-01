@@ -273,3 +273,67 @@ export function moveBefore<T extends { id: string }>(list: T[], id: string, befo
   rest.splice(at, 0, moving);
   return rest;
 }
+
+// Where a project file lives in the storyboard folders tree (folder, shot, root, or unfiled)
+export function fileLocation(
+  folders: ShotFolder[],
+  rootItems: FolderItem[],
+  shots: StoryboardShot[],
+  fileId: string
+): { target: string; folderId?: string; shotId?: string; label: string } {
+  const isFile = (i: FolderItem) => (i.kind === 'file' || i.kind === 'audio') && i.refId === fileId;
+  for (const f of folders) {
+    if (f.items?.some(isFile)) {
+      return { target: f.id, folderId: f.id, label: folderPath(folders, f.id).join(' / ') };
+    }
+  }
+  for (const s of shots) {
+    if (s.items?.some(isFile)) {
+      const fId = shotFolderOf(folders, s);
+      const prefix = fId ? `${folderPath(folders, fId).join(' / ')} / ` : '';
+      return { target: s.id, folderId: fId || undefined, shotId: s.id, label: `${prefix}${s.title}` };
+    }
+  }
+  if (rootItems.some(isFile)) {
+    return { target: '__root__', label: 'الجذر' };
+  }
+  return { target: '', label: '' };
+}
+
+// Remove a deleted file from folders, rootItems, shots[].items, and prompts[].refs
+export function removeFileRefs(p: FilmProject, fileId: string): Partial<FilmProject> {
+  const isFile = (i: FolderItem) => (i.kind === 'file' || i.kind === 'audio') && i.refId === fileId;
+  const folders = p.shotFolders ?? [];
+  const rootItems = p.rootItems ?? [];
+  const drop = (items: FolderItem[]) => items.filter((i) => !isFile(i));
+  const nextFolders = folders.map((original) => {
+    const parent = original.parentId ? folders.find((x) => x.id === original.parentId) : undefined;
+    const siblings = parent ? parent.items ?? [] : rootItems;
+    const removedBefore =
+      original.at !== undefined ? siblings.slice(0, original.at).filter(isFile).length : 0;
+    const f =
+      original.at !== undefined && removedBefore > 0
+        ? { ...original, at: Math.max(0, original.at - removedBefore) }
+        : original;
+    const items = drop(f.items ?? []);
+    return items.length === (f.items ?? []).length ? f : { ...f, items };
+  });
+  return {
+    files: p.files.filter((f) => f.id !== fileId),
+    shotFolders: nextFolders,
+    rootItems: drop(rootItems),
+    shots: p.shots.map((s) => {
+      const before = s.items ?? [];
+      const items = drop(before);
+      return items.length === before.length ? s : { ...s, items };
+    }),
+    ...(p.prompts
+      ? {
+          prompts: p.prompts.map((pr) => ({
+            ...pr,
+            refs: pr.refs.filter((r) => !(r.kind === 'file' && r.sourceId === fileId)),
+          })),
+        }
+      : {}),
+  };
+}

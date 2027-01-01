@@ -17,11 +17,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { AssetCategory, AuthSession, ProjectFile, SceneItem } from '../types';
+import { AssetCategory, AuthSession, FolderItem, ProjectFile, SceneItem, ShotFolder, StoryboardShot } from '../types';
 import { formatBytes, uid } from '../lib/storage';
 import { deleteProjectAsset, fetchProjectAssetBlob, uploadProjectAsset } from '../lib/api';
+import { fileLocation, folderItem, folderPath, folderTree, placeItem, removeFileRefs, subtreeIds } from '../lib/folders';
 import { useI18n } from '../lib/i18n';
 import { resolveImage } from './AssetImage';
+import { ProjectUpdater } from './FolderItemModal';
 
 interface FilesSectionProps {
   projectId: string;
@@ -29,7 +31,11 @@ interface FilesSectionProps {
   workerUrl: string;
   files: ProjectFile[];
   scenes: SceneItem[];
+  shotFolders?: ShotFolder[];
+  rootItems?: FolderItem[];
+  shots?: StoryboardShot[];
   onChange: (next: ProjectFile[]) => void;
+  onUpdateProject?: ProjectUpdater;
 }
 
 const VIEW_MODE_KEY = 'story-studio-files-view';
@@ -64,10 +70,15 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
   workerUrl,
   files,
   scenes,
+  shotFolders = [],
+  rootItems = [],
+  shots = [],
   onChange,
+  onUpdateProject,
 }) => {
   const { t } = useI18n();
   const [selectedCat, setSelectedCat] = useState<'الكل' | AssetCategory>('الكل');
+  const [selectedFolder, setSelectedFolder] = useState<string>('__all__');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
     try {
       return localStorage.getItem(VIEW_MODE_KEY) === 'list' ? 'list' : 'grid';
@@ -97,8 +108,28 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
     }
   }, [viewMode]);
 
-  const visible =
-    selectedCat === 'الكل' ? files : files.filter((f) => f.category === selectedCat);
+  const locationOf = (fileId: string) => fileLocation(shotFolders, rootItems, shots, fileId);
+  const tree = folderTree(shotFolders);
+  const pathOf = (folderId: string) => folderPath(shotFolders, folderId).join(' / ');
+
+  const visible = files.filter((f) => {
+    if (selectedCat !== 'الكل' && f.category !== selectedCat) return false;
+    if (selectedFolder === '__all__') return true;
+    const loc = locationOf(f.id);
+    if (selectedFolder === '__unfiled__') return !loc.target;
+    if (selectedFolder === '__root__') return loc.target === '__root__';
+    const ids = subtreeIds(shotFolders, selectedFolder);
+    return Boolean(loc.folderId && ids.has(loc.folderId));
+  });
+
+  const moveFile = (file: ProjectFile, targetValue: string) => {
+    if (!onUpdateProject) return;
+    const target = targetValue === '' ? null : targetValue === '__root__' ? '' : targetValue;
+    const kind = file.category === 'صوت وموسيقى' ? 'audio' : 'file';
+    onUpdateProject(projectId, (p) =>
+      placeItem(p.shotFolders ?? [], p.rootItems ?? [], p.shots, folderItem(kind, file.id), target)
+    );
+  };
 
   // Auto-load image and video thumbnails from R2 (cached for the whole session)
   useEffect(() => {
@@ -260,7 +291,11 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
     if (file.assetId && auth?.accessToken) {
       void deleteProjectAsset(workerUrl, auth.accessToken, projectId, file.assetId);
     }
-    onChange(files.filter((f) => f.id !== file.id));
+    if (onUpdateProject) {
+      onUpdateProject(projectId, (p) => removeFileRefs(p, file.id));
+    } else {
+      onChange(files.filter((f) => f.id !== file.id));
+    }
   };
 
   return (
@@ -347,7 +382,26 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
           ))}
         </div>
 
-        <div className="flex rounded-lg border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          {shotFolders.length > 0 && (
+            <select
+              data-view
+              value={selectedFolder}
+              onChange={(e) => setSelectedFolder(e.target.value)}
+              title={t('تصفية حسب المجلد', 'Filter by folder')}
+              className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1.5 text-xs"
+            >
+              <option value="__all__">{t('كل المجلدات', 'All folders')}</option>
+              <option value="__root__">{t('الجذر', 'Project root')}</option>
+              <option value="__unfiled__">{t('غير مرتبة', 'Unfiled')}</option>
+              {tree.map(({ folder }) => (
+                <option key={folder.id} value={folder.id}>
+                  📁 {pathOf(folder.id)}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="flex rounded-lg border border-zinc-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 shrink-0">
           <button
             type="button"
             onClick={() => setViewMode('grid')}
@@ -372,6 +426,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
             <List className="w-3.5 h-3.5" />
             {t('قائمة', 'List')}
           </button>
+          </div>
         </div>
       </div>
 
@@ -470,10 +525,47 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                         {file.addedAt}
                       </span>
                     </div>
+                    {(() => {
+                      const loc = locationOf(file.id);
+                      if (!loc.label) return null;
+                      return (
+                        <div className="text-[11px] text-amber-600 dark:text-studio-yellow/90 truncate mt-1" title={loc.label}>
+                          {loc.shotId ? '🎬 ' : '📁 '}
+                          {loc.label}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {activeAudio?.id === file.id && (
                     <audio controls autoPlay src={activeAudio.url} className="w-full h-8" />
+                  )}
+
+                  {onUpdateProject && (shotFolders.length > 0 || shots.length > 0) && (
+                    <select
+                      data-edit
+                      value={locationOf(file.id).target}
+                      onChange={(e) => moveFile(file, e.target.value)}
+                      title={t('موقع الملف في المجلدات', 'File location in folders')}
+                      className="w-full rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1 text-[11px]"
+                    >
+                      <option value="">{t('غير مرتب في المجلدات', 'Unfiled in folders')}</option>
+                      <option value="__root__">{t('الجذر', 'Project root')}</option>
+                      {tree.map(({ folder }) => (
+                        <option key={folder.id} value={folder.id}>
+                          📁 {pathOf(folder.id)}
+                        </option>
+                      ))}
+                      {shots.length > 0 && (
+                        <optgroup label={t('اللقطات', 'Shots')}>
+                          {shots.map((sh, i) => (
+                            <option key={sh.id} value={sh.id}>
+                              🎬 #{i + 1} {sh.title}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
                   )}
 
                   <div className="mt-auto pt-1 flex items-center gap-1.5">
@@ -563,6 +655,19 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                         <span dir="ltr" className="font-mono">
                           {file.addedAt}
                         </span>
+                        {(() => {
+                          const loc = locationOf(file.id);
+                          if (!loc.label) return null;
+                          return (
+                            <>
+                              <span>·</span>
+                              <span className="text-amber-600 dark:text-studio-yellow/90 truncate max-w-[240px]" title={loc.label}>
+                                {loc.shotId ? '🎬 ' : '📁 '}
+                                {loc.label}
+                              </span>
+                            </>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -596,6 +701,33 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
+                    )}
+
+                    {onUpdateProject && (shotFolders.length > 0 || shots.length > 0) && (
+                      <select
+                        data-edit
+                        value={locationOf(file.id).target}
+                        onChange={(e) => moveFile(file, e.target.value)}
+                        title={t('موقع الملف في المجلدات', 'File location in folders')}
+                        className="rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2.5 py-1.5 text-xs max-w-[220px]"
+                      >
+                        <option value="">{t('غير مرتب في المجلدات', 'Unfiled')}</option>
+                        <option value="__root__">{t('الجذر', 'Root')}</option>
+                        {tree.map(({ folder }) => (
+                          <option key={folder.id} value={folder.id}>
+                            📁 {pathOf(folder.id)}
+                          </option>
+                        ))}
+                        {shots.length > 0 && (
+                          <optgroup label={t('اللقطات', 'Shots')}>
+                            {shots.map((sh, i) => (
+                              <option key={sh.id} value={sh.id}>
+                                🎬 #{i + 1} {sh.title}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
                     )}
 
                     <select

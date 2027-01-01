@@ -827,7 +827,11 @@ export default function App() {
               workerUrl={db.cloudflare.workerUrl}
               files={activeProject.files}
               scenes={activeProject.scenes}
+              shotFolders={activeProject.shotFolders}
+              rootItems={activeProject.rootItems}
+              shots={activeProject.shots}
               onChange={(files) => updateProject({ files })}
+              onUpdateProject={updateProjectWith}
             />
           )}
         </section>
