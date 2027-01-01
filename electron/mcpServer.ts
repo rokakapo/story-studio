@@ -8,6 +8,7 @@ import {
   deleteFolder,
   listFolders,
   moveToFolder,
+  deleteShot,
   requireFolder,
   shotsInFolder,
   updateFolder,
@@ -871,7 +872,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'delete_folder',
-    description: 'Delete a folder and its subfolders. Shots move to the parent; scenes, prompts and files are kept.',
+    description: 'Delete a folder and its subfolders. Shots, scenes, prompts and files move to the parent.',
     inputSchema: {
       type: 'object',
       required: ['folderId'],
@@ -881,7 +882,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'move_to_folder',
     description:
-      'File a scene, prompt or file (audio included) in a folder. folderId "" = project root, omitted = unfiled. For shots use update_shot.',
+      'File a scene, prompt or file (audio included) in a folder. folderId "" = project root, omitted = unfiled. Pass shotId to put a prompt or file under a shot. To move shots use update_shot.',
     inputSchema: {
       type: 'object',
       required: ['kind', 'refId'],
@@ -890,6 +891,7 @@ const TOOL_DEFINITIONS = [
         kind: { type: 'string', enum: ['scene', 'prompt', 'file'] },
         refId: { type: 'string' },
         folderId: { type: 'string' },
+        shotId: { type: 'string' },
       },
     },
   },
@@ -1404,7 +1406,7 @@ async function executeTool(
 
     case 'delete_shot': {
       assertCanEdit(project);
-      project.shots = arrayOf(project, 'shots').filter((s) => s.id !== args.shotId);
+      deleteShot(project, String(args.shotId));
       await saveAndSync();
       return { ok: true, deletedId: args.shotId };
     }
@@ -1463,7 +1465,11 @@ async function executeTool(
 
     case 'move_to_folder': {
       assertCanEdit(project);
-      const target = typeof args.folderId === 'string' ? args.folderId : null;
+      const hasShotId = typeof args.shotId === 'string' && args.shotId.length > 0;
+      if (hasShotId && !arrayOf(project, 'shots').some((s) => s.id === args.shotId)) {
+        throw new Error('اللقطة غير موجودة.');
+      }
+      const target = hasShotId ? String(args.shotId) : typeof args.folderId === 'string' ? args.folderId : null;
       const item = moveToFolder(project, String(args.kind), String(args.refId), target);
       return { ok: true, item, folderId: target, ...(await saveAndSync()) };
     }

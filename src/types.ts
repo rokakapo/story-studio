@@ -135,6 +135,8 @@ export interface ShotFolder {
 export interface StoryboardShot {
   id: string;
   folderId?: string;
+  // Prompts, audio, images and videos filed under this shot
+  items?: FolderItem[];
   sceneId: string;
   title: string;
   shotType: ShotType;

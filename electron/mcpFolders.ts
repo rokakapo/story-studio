@@ -104,24 +104,45 @@ export function updateFolder(project: Obj, args: Obj): Folder {
   return next;
 }
 
-// Subfolders go too; their shots move up to the deleted folder's parent and their items become unfiled
+// Items move into `target` ('' = root) when their folder or shot is deleted
+function keepItems(project: Obj, items: Item[], target: string) {
+  if (!items.length) return;
+  const folder = foldersOf(project).find((f) => f.id === target);
+  if (folder) {
+    project.shotFolders = foldersOf(project).map((f) => (f === folder ? { ...f, items: [...(f.items ?? []), ...items] } : f));
+  } else {
+    project.rootItems = [...list<Item>(project, 'rootItems'), ...items];
+  }
+}
+
+export function deleteShot(project: Obj, id: string) {
+  const shot = list(project, 'shots').find((s) => s.id === id);
+  if (!shot) return;
+  keepItems(project, (shot.items as Item[] | undefined) ?? [], shotFolderOf(project, shot));
+  project.shots = list(project, 'shots').filter((s) => s.id !== id);
+}
+
+// Subfolders go too; their shots and items move up to the deleted folder's parent
 export function deleteFolder(project: Obj, id: string): string[] {
   const parentId = requireFolder(project, id).parentId;
   const folders = foldersOf(project);
   const gone = subtreeIds(folders, id);
   project.shotFolders = folders.filter((f) => !gone.has(f.id));
+  keepItems(project, folders.filter((f) => gone.has(f.id)).flatMap((f) => f.items ?? []), parentId ?? '');
   project.shots = list(project, 'shots').map((s) =>
     typeof s.folderId === 'string' && gone.has(s.folderId) ? { ...s, folderId: parentId } : s
   );
   return [...gone];
 }
 
-// target: folder id, '' for the project root, null to leave it unfiled
+// target: folder id, shot id, '' for the project root, null to leave it unfiled
 export function moveToFolder(project: Obj, kind: string, refId: string, target: string | null): Item {
   const source = kind === 'scene' ? 'scenes' : kind === 'prompt' ? 'prompts' : 'files';
   const ref = list(project, source).find((x) => x.id === refId);
   if (!ref) throw new Error('العنصر غير موجود.');
-  if (target) requireFolder(project, target);
+  const intoShot = list(project, 'shots').some((s) => s.id === target);
+  if (intoShot && source === 'scenes') throw new Error('لا يمكن وضع مشهد داخل لقطة.');
+  if (target && !intoShot) requireFolder(project, target);
   const finalKind = source === 'files' ? (ref.category === AUDIO ? 'audio' : 'file') : kind;
   const item: Item = { id: `${finalKind}-${refId}`, kind: finalKind, refId };
 
@@ -130,7 +151,8 @@ export function moveToFolder(project: Obj, kind: string, refId: string, target: 
   const without = (items: Item[]) => items.filter((i) => i.id !== item.id);
   project.shotFolders = folders.map((original) => {
     // Subfolders listed below the item that leaves move up by one, so they stay where they were
-    const siblings = original.parentId ? folders.find((p) => p.id === original.parentId)?.items ?? [] : rootItems;
+    const parent = original.parentId ? folders.find((p) => p.id === original.parentId) : undefined;
+    const siblings = parent ? parent.items ?? [] : rootItems;
     const index = siblings.findIndex((i) => i.id === item.id);
     const f =
       original.at !== undefined && index !== -1 && index < original.at
@@ -141,5 +163,11 @@ export function moveToFolder(project: Obj, kind: string, refId: string, target: 
     return items.length === (f.items ?? []).length ? f : { ...f, items };
   });
   project.rootItems = target === '' ? [...without(rootItems), item] : without(rootItems);
+  project.shots = list(project, 'shots').map((s) => {
+    const before = (s.items as Item[] | undefined) ?? [];
+    const items = without(before);
+    if (s.id === target) return { ...s, items: [...items, item] };
+    return items.length === before.length ? s : { ...s, items };
+  });
   return item;
 }

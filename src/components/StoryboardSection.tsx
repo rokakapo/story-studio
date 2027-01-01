@@ -15,9 +15,8 @@ import {
 import { AuthSession, CameraMovement, FilmProject, ShotType, StoryboardShot } from '../types';
 import { DRAG_TYPE, ShotFolders } from './ShotFolders';
 import { ProjectUpdater } from './FolderItemModal';
-import { folderPath, folderTree, moveBefore, shotFolderOf, shotsFor } from '../lib/folders';
+import { folderPath, folderTree, moveBefore, newShot, removeShot, shotFolderOf, shotsFor } from '../lib/folders';
 import { canEdit } from '../lib/permissions';
-import { uid } from '../lib/storage';
 
 interface StoryboardSectionProps {
   project: FilmProject;
@@ -91,20 +90,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
       : folder?.items?.find((i) => i.kind === 'scene' && scenes.some((s) => s.id === i.refId))?.refId ??
         scenes[0]?.id ??
         '';
-    const item: StoryboardShot = {
-      id: uid('shot'),
-      sceneId: defaultSceneId,
-      ...(folder ? { folderId: folder.id } : {}),
-      title: `لقطة ${shots.length + 1}`,
-      shotType: 'لقطة متوسطة (Medium)',
-      cameraMovement: 'ثابتة (Static)',
-      lens: '35mm',
-      durationSec: 4,
-      description: '',
-      audioNote: '',
-      status: 'مسودة',
-    };
-    onChange([...shots, item]);
+    onChange([...shots, newShot(shots.length, defaultSceneId, folder?.id)]);
   };
 
   const updateShot = (id: string, patch: Partial<StoryboardShot>) => {
@@ -112,7 +98,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
   };
 
   const deleteShot = (id: string) => {
-    onChange(shots.filter((s) => s.id !== id));
+    onUpdate(project.id, (p) => removeShot(p.shotFolders ?? [], p.rootItems ?? [], p.shots, id));
   };
 
   const handleImagePick = (id: string, file: File | null) => {
@@ -374,6 +360,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                     onChange={(e) => updateShot(shot.id, { sceneId: e.target.value })}
                     className="flex-1 text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1"
                   >
+                    {!scenes.some((s) => s.id === shot.sceneId) && <option value={shot.sceneId}>بدون مشهد</option>}
                     {scenes.map((s, i) => (
                       <option key={s.id} value={s.id}>
                         مشهد {i + 1}: {s.title}
