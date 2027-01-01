@@ -12,7 +12,8 @@ export function folderTree(folders: ShotFolder[]): FolderNode[] {
   const out: FolderNode[] = [];
   const seen = new Set<string>();
   const ids = new Set(folders.map((f) => f.id));
-  const sorted = [...folders].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  const pos = (f: ShotFolder) => f.at ?? Number.MAX_SAFE_INTEGER;
+  const sorted = [...folders].sort((a, b) => pos(a) - pos(b) || Number(!!b.pinned) - Number(!!a.pinned));
   const visit = (folder: ShotFolder, depth: number) => {
     if (seen.has(folder.id)) return;
     seen.add(folder.id);
@@ -65,6 +66,7 @@ export function copyFolder(
       ...f,
       id: map.get(f.id)!,
       name: f.id === id ? `${f.name} (نسخة)` : f.name,
+      at: f.id === id ? undefined : f.at,
       parentId: f.id === id ? parentId : map.get(f.parentId!),
     }));
   const shotCopies = shots
@@ -88,13 +90,65 @@ export function placeItem(
   target: string | null
 ) {
   const without = (list: FolderItem[]) => list.filter((i) => i.id !== item.id);
+  // Subfolders listed below the item that leaves move up by one, so they stay where they were
+  const shift = (f: ShotFolder) => {
+    const siblings = f.parentId ? folders.find((p) => p.id === f.parentId)?.items ?? [] : rootItems;
+    const index = siblings.findIndex((i) => i.id === item.id);
+    return f.at !== undefined && index !== -1 && index < f.at ? { ...f, at: f.at - 1 } : f;
+  };
   return {
-    shotFolders: folders.map((f) => {
+    shotFolders: folders.map((original) => {
+      const f = shift(original);
       const items = without(f.items ?? []);
       if (f.id === target) return { ...f, items: [...items, item] };
       return items.length === (f.items ?? []).length ? f : { ...f, items };
     }),
     rootItems: target === '' ? [...without(rootItems), item] : without(rootItems),
+  };
+}
+
+// Reorder what is directly inside parent ('' = root): items and subfolders share one list.
+// moving and spot are folder or item ids. Returns null if either one is not in that parent.
+export function arrange(
+  folders: ShotFolder[],
+  rootItems: FolderItem[],
+  parent: string,
+  moving: string,
+  spot: string,
+  after: boolean
+) {
+  type Entry = { folder?: ShotFolder; item?: FolderItem };
+  const key = (e: Entry) => (e.folder ?? e.item)!.id;
+  const items = parent ? folders.find((f) => f.id === parent)?.items ?? [] : rootItems;
+  const ids = new Set(folders.map((f) => f.id));
+  const list: Entry[] = [];
+  let used = 0;
+  for (const { folder } of folderTree(folders)) {
+    if ((folder.parentId && ids.has(folder.parentId) ? folder.parentId : '') !== parent) continue;
+    while (used < Math.min(folder.at ?? items.length, items.length)) list.push({ item: items[used++] });
+    list.push({ folder });
+  }
+  while (used < items.length) list.push({ item: items[used++] });
+
+  const moved = list.find((e) => key(e) === moving);
+  const rest = list.filter((e) => e !== moved);
+  const index = rest.findIndex((e) => key(e) === spot);
+  if (!moved || index === -1) return null;
+  rest.splice(index + (after ? 1 : 0), 0, moved);
+
+  const nextItems = rest.flatMap((e) => (e.item ? [e.item] : []));
+  const ordered: ShotFolder[] = [];
+  let above = 0;
+  for (const e of rest) {
+    if (e.item) above++;
+    else ordered.push({ ...e.folder!, at: above < nextItems.length ? above : undefined });
+  }
+  const orderedIds = new Set(ordered.map((f) => f.id));
+  let n = 0;
+  const next = folders.map((f) => (orderedIds.has(f.id) ? ordered[n++] : f));
+  return {
+    shotFolders: parent ? next.map((f) => (f.id === parent ? { ...f, items: nextItems } : f)) : next,
+    rootItems: parent ? rootItems : nextItems,
   };
 }
 

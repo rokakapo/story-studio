@@ -43,15 +43,15 @@ const CATEGORIES: Array<'الكل' | AssetCategory> = [
   'مستندات وإنتاج',
 ];
 
-function inferCategory(ext: string): AssetCategory {
+export function inferCategory(ext: string): AssetCategory {
   if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return 'مراجع صور';
-  if (['mp3', 'wav', 'm4a', 'ogg'].includes(ext)) return 'صوت وموسيقى';
+  if (['mp3', 'wav', 'm4a', 'ogg', 'aac', 'flac'].includes(ext)) return 'صوت وموسيقى';
   if (['mp4', 'mov', 'mkv', 'webm'].includes(ext)) return 'فيديو';
   if (['fountain', 'txt', 'md'].includes(ext)) return 'نصوص';
   return 'مستندات وإنتاج';
 }
 
-function categoryIcon(category: AssetCategory, sizeClass = 'w-5 h-5') {
+export function categoryIcon(category: AssetCategory, sizeClass = 'w-5 h-5') {
   if (category === 'مراجع صور') return <FileImage className={`${sizeClass} text-sky-400`} />;
   if (category === 'صوت وموسيقى') return <FileAudio className={`${sizeClass} text-emerald-400`} />;
   if (category === 'فيديو') return <FileVideo className={`${sizeClass} text-purple-400`} />;

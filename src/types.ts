@@ -124,7 +124,7 @@ export interface SceneItem {
   characterIds: string[];
 }
 
-export type FolderItemKind = 'scene' | 'prompt' | 'audio';
+export type FolderItemKind = 'scene' | 'prompt' | 'audio' | 'file';
 
 export interface FolderItem {
   id: string;
@@ -139,6 +139,8 @@ export interface ShotFolder {
   parentId?: string;
   color?: string;
   pinned?: boolean;
+  // How many of the parent's items are listed above this folder; unset = below all of them
+  at?: number;
 }
 
 export interface StoryboardShot {

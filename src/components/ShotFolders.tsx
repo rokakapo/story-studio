@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Check,
@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   Copy,
   FileAudio,
+  FileText,
   Filter,
   Folder,
   FolderOpen,
@@ -39,6 +40,7 @@ import { uploadProjectAsset } from '../lib/api';
 import { canEdit } from '../lib/permissions';
 import {
   addEpisodeFolders,
+  arrange,
   copyFolder,
   episodeFolderId,
   episodeFolderName,
@@ -52,6 +54,7 @@ import {
   subtreeIds,
 } from '../lib/folders';
 import { FolderItemModal, ProjectUpdater } from './FolderItemModal';
+import { categoryIcon, inferCategory } from './FilesSection';
 
 export const DRAG_TYPE = 'application/x-studio';
 export type DragData =
@@ -74,11 +77,12 @@ const COLORS = ['#38bdf8', '#facc15', '#a3e635', '#34d399', '#f87171', '#f472b6'
 const WEB_URL = 'https://story-studio-web.pages.dev/';
 const MENU_WIDTH = 220;
 const AUDIO = 'صوت وموسيقى';
-const AUDIO_EXT = /\.(mp3|wav|m4a|ogg|aac|flac)$/i;
+const MAX_UPLOAD = 50 * 1024 * 1024; // same limit as the Worker
 const ICONS: Record<FolderItemKind, React.ReactNode> = {
   scene: <ScrollText className="w-3.5 h-3.5 shrink-0 text-amber-400" />,
   prompt: <Wand2 className="w-3.5 h-3.5 shrink-0 text-purple-400" />,
   audio: <FileAudio className="w-3.5 h-3.5 shrink-0 text-emerald-400" />,
+  file: <FileText className="w-3.5 h-3.5 shrink-0 text-sky-400" />,
 };
 
 type Panel = 'main' | 'color' | 'move' | 'copy' | 'delete' | 'link' | 'episode' | 'add' | FolderItemKind;
@@ -102,6 +106,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     scene: canEdit(project.myRole, 'scenes'),
     prompt: canEdit(project.myRole, 'prompts'),
     audio: canEdit(project.myRole, 'files'),
+    file: canEdit(project.myRole, 'files'),
   };
   const canAdd = canFolders || Object.values(canKind).some(Boolean);
   const isSeries = project.projectType === 'series';
@@ -122,6 +127,9 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const [open, setOpen] = useState<{ kind: FolderItemKind; refId: string } | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  // The insertion line shown above or below a row while dragging
+  const [line, setLine] = useState<{ key: string; after: boolean } | null>(null);
+  const dragging = useRef<DragData | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -133,8 +141,13 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     }),
     prompt: (project.prompts ?? []).map((p) => ({ refId: p.id, name: p.title })),
     audio: project.files.filter((f) => f.category === AUDIO).map((f) => ({ refId: f.id, name: f.name })),
+    file: project.files.filter((f) => f.category !== AUDIO).map((f) => ({ refId: f.id, name: f.name })),
   };
-  const nameOf = (i: FolderItem) => library[i.kind].find((x) => x.refId === i.refId)?.name;
+  const nameOf = (i: FolderItem) => library[i.kind]?.find((x) => x.refId === i.refId)?.name;
+  const iconFor = (kind: FolderItemKind, refId: string) => {
+    const file = kind === 'file' ? project.files.find((f) => f.id === refId) : undefined;
+    return file ? categoryIcon(file.category, 'w-3.5 h-3.5 shrink-0') : ICONS[kind];
+  };
   const filed = new Set([...rootItems, ...folders.flatMap((f) => f.items ?? [])].map((i) => i.id));
   const unfiled = (Object.keys(library) as FolderItemKind[]).flatMap((kind) =>
     library[kind].map((x) => folderItem(kind, x.refId)).filter((i) => !filed.has(i.id))
@@ -145,8 +158,9 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const tree = folderTree(folders);
   const hidden = new Set<string>();
   collapsed.forEach((id) => subtreeIds(folders, id).forEach((child) => child !== id && hidden.add(child)));
+  const found = (f: ShotFolder) => matches(f.name) || (f.items ?? []).some((i) => matches(nameOf(i)));
   const shown = q
-    ? tree.filter((n) => matches(n.folder.name) || (n.folder.items ?? []).some((i) => matches(nameOf(i))))
+    ? tree.filter((n) => [...subtreeIds(folders, n.folder.id)].some((id) => folders.some((f) => f.id === id && found(f))))
     : tree.filter((n) => !hidden.has(n.folder.id));
   const menuFolder = menu?.id ? folders.find((f) => f.id === menu.id) : undefined;
 
@@ -167,24 +181,52 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const place = (item: FolderItem, target: string | null) =>
     onUpdate(project.id, (p) => filing(p, item, target));
 
-  // Dropping an item on another one puts it just before it, in the same folder
-  const placeBefore = (moving: FolderItem, before: FolderItem) =>
+  // Drop on the top or bottom edge of a row: put it before or after that row
+  const reorder = (data: DragData, spot: string, after: boolean) => {
+    if (data.type === 'shot') return;
     onUpdate(project.id, (p) => {
-      const owner = (p.shotFolders ?? []).find((f) => f.items?.some((i) => i.id === before.id));
-      const target = owner ? owner.id : p.rootItems?.some((i) => i.id === before.id) ? '' : null;
-      const patch = filing(p, moving, target);
-      if (owner) {
-        patch.shotFolders = patch.shotFolders!.map((f) =>
-          f.id === owner.id ? { ...f, items: moveBefore(f.items ?? [], moving.id, before.id) } : f
-        );
-      } else if (target === '') {
-        patch.rootItems = moveBefore(patch.rootItems!, moving.id, before.id);
+      const list = p.shotFolders ?? [];
+      const roots = p.rootItems ?? [];
+      const targetFolder = list.find((f) => f.id === spot);
+      const owner = list.find((f) => f.items?.some((i) => i.id === spot));
+      const parent = targetFolder
+        ? list.some((f) => f.id === targetFolder.parentId) ? targetFolder.parentId! : ''
+        : owner ? owner.id : roots.some((i) => i.id === spot) ? '' : null;
+
+      if (data.type === 'folder') {
+        if (parent === null || data.id === spot || subtreeIds(list, data.id).has(parent)) return {};
+        const moved = list.map((f) => (f.id === data.id ? { ...f, parentId: parent || undefined, at: undefined } : f));
+        const next = arrange(moved, roots, parent, data.id, spot, after);
+        if (!next) return {};
+        // Keep the episodes list in the same order as their folders
+        const order = folderTree(next.shotFolders).map((n) => n.folder.id);
+        const episodes = p.episodes ?? [];
+        const withFolder = episodes.filter((e) => order.includes(episodeFolderId(e.id)));
+        const sorted = [...withFolder].sort((a, b) => order.indexOf(episodeFolderId(a.id)) - order.indexOf(episodeFolderId(b.id)));
+        let n = 0;
+        return {
+          ...next,
+          ...(canKind.scene && sorted.some((e, i) => e !== withFolder[i])
+            ? { episodes: episodes.map((e) => (withFolder.includes(e) ? sorted[n++] : e)) }
+            : {}),
+        };
       }
-      if (moving.kind === 'scene' && before.kind === 'scene') {
-        patch.scenes = moveBefore(patch.scenes ?? p.scenes, moving.refId, before.refId);
+
+      if (data.type !== 'item') return {};
+      const moving = folderItem(data.kind, data.refId);
+      if (moving.id === spot) return {};
+      const patch = filing(p, moving, parent);
+      if (parent !== null) Object.assign(patch, arrange(patch.shotFolders!, patch.rootItems!, parent, moving.id, spot, after));
+      // Scene order follows the order in the list
+      if (moving.kind === 'scene' && spot.startsWith('scene-')) {
+        const other = spot.slice('scene-'.length);
+        let scenes = moveBefore(patch.scenes ?? p.scenes, moving.refId, other);
+        if (after) scenes = moveBefore(scenes, other, moving.refId);
+        patch.scenes = scenes;
       }
       return patch;
     });
+  };
 
   const addEpisode = () => {
     const id = uid('ep');
@@ -261,73 +303,105 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     setOpen({ kind: 'prompt', refId: id });
   };
 
-  const uploadAudio = async (list: File[], target: string) => {
-    const audio = list.filter((f) => f.type.startsWith('audio/') || AUDIO_EXT.test(f.name));
-    if (!audio.length) return setError('المجلدات بتستقبل ملفات صوت فقط من الجهاز');
-    if (!auth?.accessToken) return setError('سجّل الدخول لرفع المقطع');
+  // Anything from the computer is uploaded, listed in the files tab and filed in the folder
+  const uploadFiles = async (list: File[], target: string) => {
+    if (!list.length) return;
+    if (!auth?.accessToken) return setError('سجّل الدخول لرفع الملفات');
     setError('');
     setBusy(true);
-    try {
-      for (const f of audio) {
-        const uploaded = await uploadProjectAsset(workerUrl, auth.accessToken, project.id, f, { category: AUDIO });
+    const failed: string[] = [];
+    for (const f of list) {
+      if (f.size > MAX_UPLOAD) {
+        failed.push(`${f.name}: أكبر من 50 ميجا`);
+        continue;
+      }
+      try {
+        const ext = f.name.split('.').pop()?.toLowerCase() ?? 'bin';
+        const category = inferCategory(ext);
+        const uploaded = await uploadProjectAsset(workerUrl, auth.accessToken, project.id, f, { category });
         const file: ProjectFile = {
           id: uid('file'),
           assetId: uploaded.id,
           name: uploaded.filename,
-          category: AUDIO,
+          category,
           mimeType: f.type || undefined,
           sizeBytes: uploaded.sizeBytes,
-          ext: f.name.split('.').pop()?.toLowerCase() ?? 'bin',
+          ext,
           syncState: 'متزامن مع R2',
           addedAt: new Date().toISOString().slice(0, 10),
         };
+        const item = folderItem(category === AUDIO ? 'audio' : 'file', file.id);
         onUpdate(project.id, (p) => ({
           files: [file, ...p.files],
-          ...placeItem(p.shotFolders ?? [], p.rootItems ?? [], folderItem('audio', file.id), target),
+          ...placeItem(p.shotFolders ?? [], p.rootItems ?? [], item, target),
         }));
+      } catch (err) {
+        failed.push(`${f.name}: ${err instanceof Error ? err.message : 'تعذر الرفع'}`);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر رفع المقطع');
-    } finally {
-      setBusy(false);
     }
+    setError(failed.join('، '));
+    setBusy(false);
   };
 
   const drag = (data: DragData) => (e: React.DragEvent) => {
     e.stopPropagation();
+    dragging.current = data;
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(data));
     e.dataTransfer.effectAllowed = 'move';
   };
+  const endDrag = () => {
+    dragging.current = null;
+    setLine(null);
+    setDropTarget(null);
+  };
+  // null means "into the folder"; otherwise before (false) or after (true) the row.
+  // Shots and files from the computer can only go into a folder.
+  const edge = (e: React.DragEvent, canNest: boolean) => {
+    if (!dragging.current || !canFolders) return null;
+    const box = e.currentTarget.getBoundingClientRect();
+    const ratio = (e.clientY - box.top) / box.height;
+    return canNest && ratio > 0.3 && ratio < 0.7 ? null : ratio >= 0.5;
+  };
+  const lineStyle = (key: string): React.CSSProperties =>
+    line?.key === key ? { boxShadow: `0 ${line.after ? 2 : -2}px 0 #facc15` } : {};
 
-  // target: folder id, '' for the root, null for the unfiled list
-  const drop = (target: string | null) => ({
+  // target: folder id, '' for the root, null for the unfiled list.
+  // spot: set on folder rows, whose edges reorder instead of nesting
+  const drop = (target: string | null, spot?: string) => ({
     onDragOver: (e: React.DragEvent) => {
       const types = e.dataTransfer.types;
       if (!types.includes(DRAG_TYPE) && !types.includes('Files')) return;
       e.preventDefault();
-      setDropTarget(target ?? 'unfiled');
+      const after = spot ? edge(e, true) : null;
+      setLine(spot && after !== null ? { key: spot, after } : null);
+      setDropTarget(after === null ? target ?? 'unfiled' : null);
     },
     onDragLeave: (e: React.DragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null);
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      setDropTarget(null);
+      setLine(null);
     },
     onDrop: (e: React.DragEvent) => {
       e.preventDefault();
-      setDropTarget(null);
-      if (target) expand(target);
+      const after = spot ? edge(e, true) : null;
+      endDrag();
       const raw = e.dataTransfer.getData(DRAG_TYPE);
       if (!raw) {
-        if (canKind.audio && target !== null) void uploadAudio(Array.from(e.dataTransfer.files), target);
+        if (target) expand(target);
+        if (canKind.file && target !== null) void uploadFiles(Array.from(e.dataTransfer.files), target);
         return;
       }
       const data = JSON.parse(raw) as DragData;
       if (!canFolders) return;
+      if (spot && after !== null) return reorder(data, spot, after);
+      if (target) expand(target);
       if (data.type === 'item') place(folderItem(data.kind, data.refId), target);
       else if (data.type === 'shot' && target !== null) {
         onUpdate(project.id, (p) => ({
           shots: p.shots.map((s) => (s.id === data.id ? { ...s, folderId: target || undefined } : s)),
         }));
       } else if (data.type === 'folder' && target !== null && !subtreeIds(folders, data.id).has(target)) {
-        patch(data.id, { parentId: target || undefined });
+        patch(data.id, { parentId: target || undefined, at: undefined });
       }
     },
   });
@@ -412,29 +486,35 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
         key={i.id}
         draggable={canFolders}
         onDragStart={drag({ type: 'item', kind: i.kind, refId: i.refId })}
+        onDragEnd={endDrag}
         onDragOver={(e) => {
-          if (canFolders && e.dataTransfer.types.includes(DRAG_TYPE)) {
-            e.preventDefault();
-            e.stopPropagation();
-          }
-        }}
-        onDrop={(e) => {
-          const raw = e.dataTransfer.getData(DRAG_TYPE);
-          const data = raw ? (JSON.parse(raw) as DragData) : null;
-          if (!canFolders || data?.type !== 'item') return;
+          const data = dragging.current;
+          if (!canFolders || !data || (!inFolder && data.type !== 'item')) return;
           e.preventDefault();
           e.stopPropagation();
           setDropTarget(null);
-          placeBefore(folderItem(data.kind, data.refId), i);
+          setLine({ key: i.id, after: edge(e, false)! });
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLine(null);
+        }}
+        onDrop={(e) => {
+          const data = dragging.current;
+          if (!canFolders || !data || (!inFolder && data.type !== 'item')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const after = edge(e, false)!;
+          endDrag();
+          reorder(data, i.id, after);
         }}
         className={`${rowClass(active, false)} cursor-grab`}
-        style={{ marginInlineStart: depth * 14 }}
+        style={{ marginInlineStart: depth * 14, ...lineStyle(i.id) }}
       >
         <button
           onClick={() => (i.kind === 'scene' ? onSelect(`scene:${i.refId}`) : setOpen(i))}
           className="flex flex-1 min-w-0 items-center gap-2 px-2 py-1 text-xs"
         >
-          {ICONS[i.kind]}
+          {iconFor(i.kind, i.refId)}
           <span className="truncate">{label}</span>
         </button>
         {i.kind === 'scene' && (
@@ -483,22 +563,22 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const picker = (kind: FolderItemKind, target: string) => {
     const here = target ? folders.find((f) => f.id === target)?.items ?? [] : rootItems;
     const existing = library[kind].filter((x) => !here.some((i) => i.id === folderItem(kind, x.refId).id));
-    const create = { scene: 'مشهد جديد', prompt: 'برومبت جديد', audio: 'رفع مقطع' }[kind];
+    const create = { scene: 'مشهد جديد', prompt: 'برومبت جديد', audio: 'رفع مقطع', file: 'رفع ملف' }[kind];
     return (
       <>
-        {kind === 'audio' ? (
+        {kind === 'audio' || kind === 'file' ? (
           <label className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-800">
             <Upload className="w-4 h-4" />
             {create}
             <input
               type="file"
               multiple
-              accept="audio/*"
+              accept={kind === 'audio' ? 'audio/*' : undefined}
               className="hidden"
               onChange={(e) => {
                 const list = Array.from(e.target.files ?? []);
                 setMenu(null);
-                if (list.length) void uploadAudio(list, target);
+                void uploadFiles(list, target);
               }}
             />
           </label>
@@ -514,7 +594,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
             {existing.map((x) =>
               item(
                 x.name,
-                ICONS[kind],
+                iconFor(kind, x.refId),
                 () => {
                   place(folderItem(kind, x.refId), target);
                   setMenu(null);
@@ -552,9 +632,10 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
               {canKind.scene && item('مشهد', ICONS.scene, go('scene'))}
               {canKind.prompt && item('برومبت', ICONS.prompt, go('prompt'))}
               {canKind.audio && item('مقطع صوتي', ICONS.audio, go('audio'))}
+              {canKind.file && item('ملف', ICONS.file, go('file'))}
             </>
           )}
-          {(panel === 'scene' || panel === 'prompt' || panel === 'audio') && picker(panel, id)}
+          {(panel === 'scene' || panel === 'prompt' || panel === 'audio' || panel === 'file') && picker(panel, id)}
           {folder && panel === 'main' && (
             <>
               {canFolders && (
@@ -606,7 +687,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           {folder &&
             panel === 'move' &&
             destinations((parentId) => {
-              patch(folder.id, { parentId });
+              patch(folder.id, { parentId, at: undefined });
               setMenu(null);
             }, subtreeIds(folders, folder.id))}
           {folder &&
@@ -660,6 +741,78 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     );
   };
 
+  // folderTree gives the folders in order; each open folder's items are emitted around its subfolders
+  const rows: React.ReactNode[] = [];
+  type Level = { folder?: ShotFolder; depth: number; used: number; closed: boolean };
+  const stack: Level[] = [{ depth: -1, used: 0, closed: false }];
+  const itemsUpTo = (level: Level, end?: number) => {
+    const list = level.folder ? level.folder.items ?? [] : rootItems;
+    const stop = Math.min(end ?? list.length, list.length);
+    while (level.used < stop) {
+      const i = list[level.used++];
+      if (!level.closed && (!q || (level.folder && matches(level.folder.name)) || matches(nameOf(i)))) {
+        rows.push(itemRow(i, level.depth + 1, true));
+      }
+    }
+  };
+  const closeLevel = () => {
+    const level = stack.pop()!;
+    itemsUpTo(level);
+    const id = level.folder?.id;
+    if (editing && !editing.id && editing.parentId === id) {
+      rows.push(<React.Fragment key={`new-${id ?? 'root'}`}>{nameForm(level.depth + 1)}</React.Fragment>);
+    }
+  };
+  const folderRow = (f: ShotFolder, depth: number, closed: boolean) =>
+    editing?.id === f.id ? (
+      <React.Fragment key={f.id}>{nameForm(depth)}</React.Fragment>
+    ) : (
+      <div
+        key={f.id}
+        {...drop(f.id, f.id)}
+        draggable={canFolders}
+        onDragStart={drag({ type: 'folder', id: f.id })}
+        onDragEnd={endDrag}
+        className={rowClass(activeId === f.id, dropTarget === f.id)}
+        style={{ marginInlineStart: depth * 14, ...lineStyle(f.id) }}
+      >
+        <button
+          onClick={() =>
+            setCollapsed((prev) => {
+              const next = new Set(prev);
+              if (!next.delete(f.id)) next.add(f.id);
+              return next;
+            })
+          }
+          className="p-0.5 text-zinc-500"
+        >
+          {closed ? <ChevronLeft className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+        </button>
+        <button onClick={() => onSelect(f.id)} className="flex flex-1 min-w-0 items-center gap-1.5 py-1.5 text-sm">
+          <Folder className="w-4 h-4 shrink-0" style={{ color: f.color ?? COLORS[0] }} />
+          <span className="truncate">{f.name}</span>
+          {f.pinned && <Pin className="w-3 h-3 shrink-0 text-zinc-500" />}
+        </button>
+        <span className="text-[11px] text-zinc-500 px-1">{shotsFor(folders, shots, f.id).length}</span>
+        {canAdd && (
+          <button title="إضافة" onClick={(e) => openMenu(f.id, 'add', e.currentTarget)} className={iconButton(false)}>
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        )}
+        <button title="خيارات" onClick={(e) => openMenu(f.id, 'main', e.currentTarget)} className={iconButton(false)}>
+          <MoreVertical className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  for (const { folder: f, depth } of shown) {
+    while (stack[stack.length - 1].depth >= depth) closeLevel();
+    itemsUpTo(stack[stack.length - 1], f.at);
+    const closed = !q && collapsed.has(f.id);
+    rows.push(folderRow(f, depth, closed));
+    stack.push({ folder: f, depth, used: 0, closed });
+  }
+  while (stack.length) closeLevel();
+
   return (
     <aside className="w-full md:w-60 shrink-0 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2 space-y-1">
       <div className="flex items-center justify-between px-2 py-1">
@@ -712,7 +865,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
         </select>
       )}
 
-      {busy && <p className="px-2 text-xs text-zinc-500">جاري رفع الصوت...</p>}
+      {busy && <p className="px-2 text-xs text-zinc-500">جاري الرفع...</p>}
       {error && <p className="px-2 text-xs text-rose-500">{error}</p>}
 
       <div {...drop('')} className={rowClass(activeId === 'all', dropTarget === '')}>
@@ -724,55 +877,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
       </div>
 
       <div className="ps-4 space-y-1">
-        {rootItems.filter((i) => !q || matches(nameOf(i))).map((i) => itemRow(i, 0, true))}
-        {shown.map(({ folder: f, depth }) => {
-          const closed = !q && collapsed.has(f.id);
-          return (
-            <React.Fragment key={f.id}>
-              {editing?.id === f.id ? (
-                nameForm(depth)
-              ) : (
-                <div
-                  {...drop(f.id)}
-                  draggable={canFolders}
-                  onDragStart={drag({ type: 'folder', id: f.id })}
-                  className={rowClass(activeId === f.id, dropTarget === f.id)}
-                  style={{ marginInlineStart: q ? 0 : depth * 14 }}
-                >
-                  <button
-                    onClick={() =>
-                      setCollapsed((prev) => {
-                        const next = new Set(prev);
-                        if (!next.delete(f.id)) next.add(f.id);
-                        return next;
-                      })
-                    }
-                    className="p-0.5 text-zinc-500"
-                  >
-                    {closed ? <ChevronLeft className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                  </button>
-                  <button onClick={() => onSelect(f.id)} className="flex flex-1 min-w-0 items-center gap-1.5 py-1.5 text-sm">
-                    <Folder className="w-4 h-4 shrink-0" style={{ color: f.color ?? COLORS[0] }} />
-                    <span className="truncate">{f.name}</span>
-                    {f.pinned && <Pin className="w-3 h-3 shrink-0 text-zinc-500" />}
-                  </button>
-                  <span className="text-[11px] text-zinc-500 px-1">{shotsFor(folders, shots, f.id).length}</span>
-                  {canAdd && (
-                    <button title="إضافة" onClick={(e) => openMenu(f.id, 'add', e.currentTarget)} className={iconButton(false)}>
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button title="خيارات" onClick={(e) => openMenu(f.id, 'main', e.currentTarget)} className={iconButton(false)}>
-                    <MoreVertical className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-              {!closed && (f.items ?? []).filter((i) => !q || matches(f.name) || matches(nameOf(i))).map((i) => itemRow(i, q ? 1 : depth + 1, true))}
-              {editing && !editing.id && editing.parentId === f.id && nameForm(depth + 1)}
-            </React.Fragment>
-          );
-        })}
-        {editing && !editing.id && !editing.parentId && nameForm(0)}
+        {rows}
       </div>
 
       {unfiled.length > 0 && (

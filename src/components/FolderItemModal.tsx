@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { FilmProject, AuthSession, SceneItem, SceneTag, SettingType, TimeOfDay, FolderItemKind } from '../types';
+import { ArrowDown, ArrowUp, Download, Trash2 } from 'lucide-react';
+import { FilmProject, AuthSession, SceneItem, SceneTag, SettingType, TimeOfDay, FolderItemKind, ProjectFile } from '../types';
 import { AssetContext, resolveImage } from './AssetImage';
 import { PromptsSection } from './PromptsSection';
 import { Modal } from './Modal';
@@ -40,22 +40,33 @@ const PropsInput: React.FC<{ value: string[]; onCommit: (next: string[]) => void
   );
 };
 
-const AudioPlayer: React.FC<{ assetId?: string }> = ({ assetId }) => {
+const AssetPreview: React.FC<{ file: ProjectFile }> = ({ file }) => {
   const access = useContext(AssetContext);
   const [url, setUrl] = useState('');
-  const [error, setError] = useState(assetId ? '' : 'المقطع غير مرفوع للسحابة بعد.');
+  const [error, setError] = useState(file.assetId ? '' : 'الملف غير مرفوع للسحابة بعد.');
   useEffect(() => {
-    if (!assetId) return;
+    if (!file.assetId) return;
     let alive = true;
-    resolveImage(`asset:${assetId}`, access)
+    resolveImage(`asset:${file.assetId}`, access)
       .then((src) => alive && setUrl(src))
-      .catch(() => alive && setError('تعذر تحميل المقطع'));
+      .catch(() => alive && setError('تعذر تحميل الملف'));
     return () => {
       alive = false;
     };
-  }, [assetId, access.token, access.projectId]);
+  }, [file.assetId, access.token, access.projectId]);
   if (error) return <p className="text-sm text-rose-500">{error}</p>;
-  return url ? <audio controls src={url} className="w-full" /> : <p className="text-sm text-zinc-500">جاري التحميل...</p>;
+  if (!url) return <p className="text-sm text-zinc-500">جاري التحميل...</p>;
+  return (
+    <div className="space-y-3">
+      {file.category === 'صوت وموسيقى' && <audio controls src={url} className="w-full" />}
+      {file.category === 'فيديو' && <video controls src={url} className="w-full max-h-[60vh]" />}
+      {file.category === 'مراجع صور' && <img src={url} alt={file.name} className="max-w-full max-h-[60vh] mx-auto" />}
+      <a href={url} download={file.name} className="inline-flex items-center gap-2 text-sm text-studio-yellow hover:underline">
+        <Download className="w-4 h-4" />
+        تنزيل الملف
+      </a>
+    </div>
+  );
 };
 
 export const FolderItemModal: React.FC<Props> = ({
@@ -79,12 +90,12 @@ export const FolderItemModal: React.FC<Props> = ({
     );
   }
 
-  if (kind === 'audio') {
+  if (kind === 'audio' || kind === 'file') {
     const file = project.files.find((f) => f.id === refId);
     if (!file) return null;
     return (
       <Modal title={file.name} onClose={onClose}>
-        <AudioPlayer assetId={file.assetId} />
+        <AssetPreview file={file} />
       </Modal>
     );
   }
