@@ -1,10 +1,12 @@
-import { AssetImg } from './AssetImage';
-import React, { useEffect, useState, useRef } from 'react';
+import { AssetContext, AssetImg, resolveImage } from './AssetImage';
+import React, { useContext, useEffect, useState, useRef } from 'react';
 import {
   Camera,
+  Download,
   GripVertical,
   LayoutGrid,
   List,
+  Loader2,
   Pause,
   Play,
   Plus,
@@ -12,11 +14,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { AuthSession, CameraMovement, FilmProject, ShotType, StoryboardShot } from '../types';
+import { AuthSession, CameraMovement, FilmProject, ProjectFile, ShotType, StoryboardShot } from '../types';
 import { DRAG_TYPE, ShotFolders } from './ShotFolders';
 import { ProjectUpdater } from './FolderItemModal';
-import { folderPath, folderTree, moveBefore, newShot, removeShot, shotFolderOf, shotsFor } from '../lib/folders';
+import { folderItem, folderPath, folderTree, moveBefore, newShot, placeItem, removeShot, shotFolderOf, shotsFor } from '../lib/folders';
 import { canEdit } from '../lib/permissions';
+import { uploadProjectAsset } from '../lib/api';
+import { uid } from '../lib/storage';
 
 interface StoryboardSectionProps {
   project: FilmProject;
@@ -61,6 +65,10 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
   const [isAnimaticOpen, setIsAnimaticOpen] = useState(false);
   const [animaticIndex, setAnimaticIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [uploadingShotId, setUploadingShotId] = useState<string | null>(null);
+  const [downloadingShotId, setDownloadingShotId] = useState<string | null>(null);
+  const [imageError, setImageError] = useState('');
+  const assetAccess = useContext(AssetContext);
 
   // A teammate may delete the open folder or scene; fall back to the project root
   const activeId =
@@ -101,15 +109,131 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
     onUpdate(project.id, (p) => removeShot(p.shotFolders ?? [], p.rootItems ?? [], p.shots, id));
   };
 
-  const handleImagePick = (id: string, file: File | null) => {
+  const readAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('تعذر قراءة الصورة')));
+      reader.onerror = () => reject(new Error('تعذر قراءة الصورة'));
+      reader.readAsDataURL(file);
+    });
+
+  const handleImagePick = async (id: string, file: File | null) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateShot(id, { imageDataUrl: reader.result });
+    setImageError('');
+    setUploadingShotId(id);
+    const shot = shots.find((s) => s.id === id);
+    const sceneId = shot?.sceneId || undefined;
+    const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
+    const addedAt = new Date().toISOString().slice(0, 10);
+
+    try {
+      let imageDataUrl: string | undefined;
+      let fileRecord: ProjectFile;
+
+      if (auth?.accessToken) {
+        try {
+          const uploaded = await uploadProjectAsset(workerUrl, auth.accessToken, project.id, file, {
+            category: 'مراجع صور',
+            sceneId,
+          });
+          imageDataUrl = `asset:${uploaded.id}`;
+          fileRecord = {
+            id: uid('file'),
+            assetId: uploaded.id,
+            name: uploaded.filename,
+            category: 'مراجع صور',
+            mimeType: file.type || undefined,
+            sizeBytes: uploaded.sizeBytes,
+            ext,
+            sceneId,
+            syncState: 'متزامن مع R2',
+            addedAt,
+          };
+        } catch (err) {
+          setImageError(err instanceof Error ? err.message : 'تعذر رفع الصورة إلى السحابة — تم حفظها محلياً.');
+          imageDataUrl = await readAsDataUrl(file);
+          fileRecord = {
+            id: uid('file'),
+            name: file.name,
+            category: 'مراجع صور',
+            mimeType: file.type || undefined,
+            sizeBytes: file.size,
+            ext,
+            sceneId,
+            syncState: 'جاهز للمزامنة',
+            addedAt,
+          };
+        }
+      } else {
+        imageDataUrl = await readAsDataUrl(file);
+        fileRecord = {
+          id: uid('file'),
+          name: file.name,
+          category: 'مراجع صور',
+          mimeType: file.type || undefined,
+          sizeBytes: file.size,
+          ext,
+          sceneId,
+          syncState: 'جاهز للمزامنة',
+          addedAt,
+        };
       }
-    };
-    reader.readAsDataURL(file);
+
+      onUpdate(project.id, (p) => {
+        const existing =
+          fileRecord.assetId ? p.files.find((f) => f.assetId === fileRecord.assetId) : undefined;
+        const linkedFile = existing ?? fileRecord;
+        const files = existing ? p.files : [fileRecord, ...p.files];
+        const placed = placeItem(
+          p.shotFolders ?? [],
+          p.rootItems ?? [],
+          p.shots,
+          folderItem('file', linkedFile.id),
+          id
+        );
+        return {
+          files,
+          shotFolders: placed.shotFolders,
+          rootItems: placed.rootItems,
+          shots: placed.shots.map((s) => (s.id === id ? { ...s, imageDataUrl } : s)),
+        };
+      });
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'تعذر إضافة الصورة');
+    } finally {
+      setUploadingShotId(null);
+    }
+  };
+
+  const downloadFilenameFor = (shot: StoryboardShot): string => {
+    const src = shot.imageDataUrl ?? '';
+    if (src.startsWith('asset:')) {
+      const assetId = src.slice(6);
+      const match = project.files.find((f) => f.assetId === assetId);
+      if (match?.name) return match.name;
+    }
+    const base = (shot.title || 'shot').trim().replace(/[\\/:*?"<>|]+/g, '_') || 'shot';
+    const mimeMatch = /^data:image\/([a-z0-9+.-]+);base64,/i.exec(src);
+    const ext = mimeMatch ? mimeMatch[1].replace('jpeg', 'jpg').replace('+xml', '') : 'jpg';
+    return `${base}.${ext}`;
+  };
+
+  const handleDownloadShot = async (shot: StoryboardShot) => {
+    if (!shot.imageDataUrl) return;
+    setImageError('');
+    setDownloadingShotId(shot.id);
+    try {
+      const access = assetAccess.workerUrl ? assetAccess : { workerUrl, token: auth?.accessToken, projectId: project.id };
+      const url = await resolveImage(shot.imageDataUrl, access);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadFilenameFor(shot);
+      a.click();
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : 'تعذر تحميل الصورة');
+    } finally {
+      setDownloadingShotId(null);
+    }
   };
 
   const sceneLabel = (sceneId: string) => {
@@ -226,6 +350,20 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
         </div>
       </div>
 
+      {imageError && (
+        <div className="shrink-0 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-600 dark:text-red-300 flex items-center justify-between gap-2">
+          <span>{imageError}</span>
+          <button
+            type="button"
+            onClick={() => setImageError('')}
+            className="p-0.5 rounded hover:bg-red-500/10"
+            aria-label="إغلاق"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col md:flex-row items-stretch gap-5 md:flex-1 md:min-h-0">
       <ShotFolders
         project={project}
@@ -326,16 +464,50 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                   />
                 </span>
 
-                <label data-edit className="absolute bottom-2 left-2 cursor-pointer px-2.5 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
-                  <Upload className="w-3.5 h-3.5" />
-                  رفع صورة/رسم
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => handleImagePick(shot.id, e.target.files?.[0] ?? null)}
-                  />
-                </label>
+                <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+                  <label
+                    data-edit
+                    className={`cursor-pointer px-2.5 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 transition ${
+                      uploadingShotId === shot.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    {uploadingShotId === shot.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="w-3.5 h-3.5" />
+                    )}
+                    {uploadingShotId === shot.id ? 'جاري الرفع...' : 'رفع صورة/رسم'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingShotId === shot.id}
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleImagePick(shot.id, e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+
+                  {shot.imageDataUrl && (
+                    <button
+                      type="button"
+                      disabled={downloadingShotId === shot.id}
+                      onClick={() => void handleDownloadShot(shot)}
+                      title="تحميل الصورة إلى الجهاز"
+                      className={`px-2 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 transition disabled:opacity-60 ${
+                        downloadingShotId === shot.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      {downloadingShotId === shot.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      تحميل
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Fields */}
@@ -516,12 +688,30 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
               <div className="text-sm font-semibold text-white">
                 معاينة Animatic — لقطة {animaticIndex + 1} من {visibleShots.length} ({activeAnimaticShot.durationSec}ث)
               </div>
-              <button
-                onClick={() => setIsAnimaticOpen(false)}
-                className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {activeAnimaticShot.imageDataUrl && (
+                  <button
+                    type="button"
+                    disabled={downloadingShotId === activeAnimaticShot.id}
+                    onClick={() => void handleDownloadShot(activeAnimaticShot)}
+                    title="تحميل الصورة إلى الجهاز"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 hover:text-white text-xs flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {downloadingShotId === activeAnimaticShot.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5" />
+                    )}
+                    تحميل
+                  </button>
+                )}
+                <button
+                  onClick={() => setIsAnimaticOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-zinc-800 text-zinc-400 hover:text-white"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="max-h-[70vh] overflow-y-auto studio-scrollbar">
