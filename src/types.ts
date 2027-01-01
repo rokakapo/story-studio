@@ -124,8 +124,17 @@ export interface SceneItem {
   characterIds: string[];
 }
 
+export interface ShotFolder {
+  id: string;
+  name: string;
+  parentId?: string;
+  color?: string;
+  pinned?: boolean;
+}
+
 export interface StoryboardShot {
   id: string;
+  folderId?: string;
   sceneId: string;
   title: string;
   shotType: ShotType;
@@ -194,6 +203,7 @@ export interface FilmProject {
   characters: Character[];
   scenes: SceneItem[];
   shots: StoryboardShot[];
+  shotFolders?: ShotFolder[];
   team: TeamMember[];
   files: ProjectFile[];
   prompts?: PromptItem[];

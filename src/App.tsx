@@ -78,6 +78,13 @@ export default function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
+  // Opened from a copied folder link: ?project=…&folder=…
+  const [folderLink, setFolderLink] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const projectId = params.get('project');
+    const folderId = params.get('folder');
+    return projectId && folderId ? { projectId, folderId, opened: false } : null;
+  });
   const syncingRef = useRef(false);
   const refreshTokenRef = useRef<string | null>(null);
 
@@ -245,6 +252,18 @@ export default function App() {
       }
     );
   }, [currentAuthToken, currentWorkerUrl, currentActiveProjectId]);
+
+  useEffect(() => {
+    if (!folderLink || folderLink.opened || !db?.auth) return;
+    if (!db.projects.some((p) => p.id === folderLink.projectId)) return;
+    setDb((prev) => (prev ? { ...prev, activeProjectId: folderLink.projectId } : prev));
+    setActiveTab('storyboard');
+    setFolderLink({ ...folderLink, opened: true });
+    const url = new URL(window.location.href);
+    url.searchParams.delete('project');
+    url.searchParams.delete('folder');
+    window.history.replaceState({}, '', url.pathname + url.search);
+  }, [db, folderLink]);
 
   if (!db) {
     return (
@@ -716,7 +735,10 @@ export default function App() {
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    setFolderLink(null);
+                    setActiveTab(tab.id);
+                  }}
                   className={`shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-semibold border transition ${
                     isActive
                       ? 'bg-studio-yellow/15 border-studio-yellow text-amber-800 dark:text-studio-yellow'
@@ -802,6 +824,16 @@ export default function App() {
 
           {activeTab === 'storyboard' && (
             <StoryboardSection
+              key={activeProject.id}
+              projectId={activeProject.id}
+              initialFolderId={
+                folderLink?.projectId === activeProject.id ? folderLink.folderId : undefined
+              }
+              projectTitle={activeProject.title}
+              folders={activeProject.shotFolders}
+              onFoldersChange={(shotFolders, shots) =>
+                updateProject(shots ? { shotFolders, shots } : { shotFolders })
+              }
               projectType={activeProject.projectType}
               episodes={activeProject.episodes}
               scenes={activeProject.scenes}

@@ -11,10 +11,17 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CameraMovement, EpisodeItem, ProjectType, SceneItem, ShotType, StoryboardShot } from '../types';
+import { CameraMovement, EpisodeItem, ProjectType, SceneItem, ShotFolder, ShotType, StoryboardShot } from '../types';
+import { ShotFolders } from './ShotFolders';
+import { folderTree, subtreeIds } from '../lib/folders';
 import { uid } from '../lib/storage';
 
 interface StoryboardSectionProps {
+  projectId: string;
+  initialFolderId?: string;
+  projectTitle: string;
+  folders?: ShotFolder[];
+  onFoldersChange: (folders: ShotFolder[], shots?: StoryboardShot[]) => void;
   projectType?: ProjectType;
   episodes?: EpisodeItem[];
   scenes: SceneItem[];
@@ -43,6 +50,11 @@ const MOVEMENTS: CameraMovement[] = [
 ];
 
 export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
+  projectId,
+  initialFolderId,
+  projectTitle,
+  folders = [],
+  onFoldersChange,
   projectType = 'film',
   episodes = [],
   scenes,
@@ -56,6 +68,10 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
   const [isAnimaticOpen, setIsAnimaticOpen] = useState(false);
   const [animaticIndex, setAnimaticIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
+  const [folderId, setFolderId] = useState<string>(initialFolderId ?? 'all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  // A teammate may delete the open folder; fall back to the project root
+  const activeFolderId = folders.some((f) => f.id === folderId) ? folderId : 'all';
 
   const episodeScenes =
     isSeries && filterEpId !== 'all'
@@ -63,7 +79,10 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
       : scenes;
   const allowedSceneIds = new Set(episodeScenes.map((s) => s.id));
 
+  const folderIds = activeFolderId === 'all' ? null : subtreeIds(folders, activeFolderId);
   const visibleShots = shots.filter((s) => {
+    if (folderIds && !(s.folderId && folderIds.has(s.folderId))) return false;
+    if (statusFilter !== 'all' && s.status !== statusFilter) return false;
     if (isSeries && filterEpId !== 'all' && !allowedSceneIds.has(s.sceneId)) return false;
     if (filterSceneId !== 'all' && s.sceneId !== filterSceneId) return false;
     return true;
@@ -86,6 +105,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
     const item: StoryboardShot = {
       id: uid('shot'),
       sceneId: defaultSceneId,
+      ...(activeFolderId !== 'all' ? { folderId: activeFolderId } : {}),
       title: `لقطة ${shots.length + 1}`,
       shotType: 'لقطة متوسطة (Medium)',
       cameraMovement: 'ثابتة (Static)',
@@ -228,8 +248,27 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
         </div>
       </div>
 
+      <div className="flex flex-col md:flex-row items-start gap-5">
+      <ShotFolders
+        projectId={projectId}
+        projectTitle={projectTitle}
+        folders={folders}
+        shots={shots}
+        activeId={activeFolderId}
+        statusFilter={statusFilter}
+        onSelect={(id) => {
+          setFolderId(id);
+          setAnimaticIndex(0);
+        }}
+        onStatusFilter={(status) => {
+          setStatusFilter(status);
+          setAnimaticIndex(0);
+        }}
+        onChange={onFoldersChange}
+      />
+      <div className="flex-1 min-w-0 w-full">
       {viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5">
           {visibleShots.map((shot, idx) => (
             <div
               key={shot.id}
@@ -307,6 +346,21 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                     <option value="معتمد">معتمد</option>
                   </select>
                 </div>
+
+                {folders.length > 0 && (
+                  <select
+                    value={shot.folderId ?? ''}
+                    onChange={(e) => updateShot(shot.id, { folderId: e.target.value || undefined })}
+                    className="w-full text-xs rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5"
+                  >
+                    <option value="">{projectTitle} (بدون مجلد فرعي)</option>
+                    {folderTree(folders).map(({ folder: f, depth }) => (
+                      <option key={f.id} value={f.id}>
+                        {'— '.repeat(depth)}📁 {f.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <select
@@ -415,6 +469,9 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
           </table>
         </div>
       )}
+
+      </div>
+      </div>
 
       {/* Animatic Player Modal */}
       {isAnimaticOpen && activeAnimaticShot && (
