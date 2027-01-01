@@ -149,7 +149,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     return file ? categoryIcon(file.category, 'w-3.5 h-3.5 shrink-0') : ICONS[kind];
   };
   const filed = new Set([...rootItems, ...folders.flatMap((f) => f.items ?? [])].map((i) => i.id));
-  const unfiled = (Object.keys(library) as FolderItemKind[]).flatMap((kind) =>
+  const unfiled = (['scene', 'prompt', 'audio'] as FolderItemKind[]).flatMap((kind) =>
     library[kind].map((x) => folderItem(kind, x.refId)).filter((i) => !filed.has(i.id))
   );
 

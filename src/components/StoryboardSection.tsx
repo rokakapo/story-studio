@@ -224,6 +224,14 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
           {visibleShots.map((shot, idx) => (
             <div
               key={shot.id}
+              // The whole card drags to a folder, except when the press starts on a field (text selection)
+              onMouseDown={(e) => {
+                e.currentTarget.draggable = !(e.target as HTMLElement).closest('input, textarea, select, button, label');
+              }}
+              onDragStart={(e) => {
+                e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ type: 'shot', id: shot.id }));
+                e.dataTransfer.effectAllowed = 'move';
+              }}
               className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface overflow-hidden flex flex-col"
             >
               {/* Frame canvas */}
@@ -232,6 +240,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                   <AssetImg
                     src={shot.imageDataUrl}
                     alt={shot.title}
+                    draggable={false}
                     className="w-full h-full object-cover"
                   />
                 ) : (
@@ -243,8 +252,6 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                 )}
 
                 <span data-edit
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ type: 'shot', id: shot.id }))}
                   title="اسحب اللقطة إلى مجلد"
                   className="absolute top-2 left-2 cursor-grab p-1 rounded bg-black/75 text-white"
                 >
