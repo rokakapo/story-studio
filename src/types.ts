@@ -3,6 +3,7 @@ export type StudioTab =
   | 'characters'
   | 'scenes'
   | 'storyboard'
+  | 'prompts'
   | 'team'
   | 'files';
 
@@ -162,6 +163,24 @@ export interface ProjectFile {
   addedAt: string;
 }
 
+export interface PromptRef {
+  id: string;
+  kind: 'shot' | 'character' | 'file';
+  sourceId: string;
+  slotId?: string;
+}
+
+export interface PromptItem {
+  id: string;
+  title: string;
+  shotId?: string;
+  text: string;
+  target: string;
+  aspectRatio: string;
+  refs: PromptRef[];
+  updatedAt: string;
+}
+
 export interface FilmProject {
   id: string;
   title: string;
@@ -177,6 +196,7 @@ export interface FilmProject {
   shots: StoryboardShot[];
   team: TeamMember[];
   files: ProjectFile[];
+  prompts?: PromptItem[];
 }
 
 export interface CloudflareConfig {

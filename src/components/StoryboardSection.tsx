@@ -431,27 +431,32 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
               </button>
             </div>
 
-            <div className="aspect-video bg-black flex items-center justify-center relative">
-              {activeAnimaticShot.imageDataUrl ? (
-                <img
-                  src={activeAnimaticShot.imageDataUrl}
-                  alt={activeAnimaticShot.title}
-                  className="w-full h-full object-contain"
-                />
-              ) : (
-                <div className="text-center max-w-xl px-8">
-                  <span className="inline-block text-xs px-3 py-1 rounded-full bg-studio-yellow/15 text-studio-yellow mb-3">
-                    {activeAnimaticShot.shotType} · {activeAnimaticShot.cameraMovement}
-                  </span>
-                  <h3 className="text-2xl font-bold text-white">{activeAnimaticShot.title}</h3>
-                  <p className="text-zinc-300 text-sm mt-3 leading-relaxed">
-                    {activeAnimaticShot.description}
-                  </p>
-                  {activeAnimaticShot.audioNote && (
-                    <p className="text-xs text-zinc-500 mt-4">🎙 {activeAnimaticShot.audioNote}</p>
-                  )}
+            <div className="max-h-[70vh] overflow-y-auto studio-scrollbar">
+              {activeAnimaticShot.imageDataUrl && (
+                <div className="h-[48vh] bg-black flex items-center justify-center">
+                  <img
+                    src={activeAnimaticShot.imageDataUrl}
+                    alt={activeAnimaticShot.title}
+                    className="w-full h-full object-contain"
+                  />
                 </div>
               )}
+              <div
+                className={`text-center mx-auto max-w-2xl px-8 ${
+                  activeAnimaticShot.imageDataUrl ? 'py-4' : 'py-24'
+                }`}
+              >
+                <span className="inline-block text-xs px-3 py-1 rounded-full bg-studio-yellow/15 text-studio-yellow mb-2">
+                  {activeAnimaticShot.shotType} · {activeAnimaticShot.cameraMovement}
+                </span>
+                <h3 className="text-xl font-bold text-white">{activeAnimaticShot.title}</h3>
+                <p dir="auto" className="text-zinc-300 text-sm mt-2 leading-relaxed whitespace-pre-line">
+                  {activeAnimaticShot.description}
+                </p>
+                {activeAnimaticShot.audioNote && (
+                  <p dir="auto" className="text-xs text-zinc-500 mt-3">🎙 {activeAnimaticShot.audioNote}</p>
+                )}
+              </div>
             </div>
 
             <div className="px-5 py-3 border-t border-zinc-800 flex items-center justify-between">
