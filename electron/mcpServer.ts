@@ -255,25 +255,50 @@ function categorizeFiles(files: JsonObj[]) {
   return { images, videos, audio, other };
 }
 
+function isImageFile(file: JsonObj): boolean {
+  if (!file.assetId) return false;
+  return typeof file.mimeType === 'string' ? file.mimeType.startsWith('image/') : file.category === 'مراجع صور';
+}
+
 function resolvePromptRefs(project: JsonObj, refs: unknown): JsonObj[] {
   if (!Array.isArray(refs)) return [];
   const shots = arrayOf(project, 'shots');
   const characters = arrayOf(project, 'characters');
   const files = arrayOf(project, 'files');
+  const withImageHint = (item: JsonObj, kind: string, sourceId: string, hasImage: boolean): JsonObj =>
+    hasImage ? { ...item, imageTool: 'get_ref_image', imageArgs: { kind, sourceId } } : item;
   return (refs as JsonObj[]).map((ref) => {
     const kind = String(ref.kind ?? '');
     const sourceId = String(ref.sourceId ?? '');
     if (kind === 'shot') {
       const s = shots.find((x) => x.id === sourceId);
-      return { ...ref, name: s ? String(s.title) : undefined, exists: Boolean(s), hasImage: Boolean(s?.imageDataUrl) };
+      const hasImage = Boolean(s?.imageDataUrl);
+      return withImageHint(
+        { ...ref, name: s ? String(s.title) : undefined, exists: Boolean(s), hasImage },
+        kind,
+        sourceId,
+        hasImage
+      );
     }
     if (kind === 'character') {
       const c = characters.find((x) => x.id === sourceId);
-      return { ...ref, name: c ? String(c.name) : undefined, exists: Boolean(c), hasImage: Boolean(c && characterImage(c)) };
+      const hasImage = Boolean(c && characterImage(c));
+      return withImageHint(
+        { ...ref, name: c ? String(c.name) : undefined, exists: Boolean(c), hasImage },
+        kind,
+        sourceId,
+        hasImage
+      );
     }
     if (kind === 'file') {
       const f = files.find((x) => x.id === sourceId);
-      return { ...ref, name: f ? String(f.name) : undefined, category: f?.category, exists: Boolean(f) };
+      const hasImage = Boolean(f && isImageFile(f));
+      return withImageHint(
+        { ...ref, name: f ? String(f.name) : undefined, category: f?.category, exists: Boolean(f), hasImage },
+        kind,
+        sourceId,
+        hasImage
+      );
     }
     return ref;
   });
@@ -431,7 +456,8 @@ async function imageResult(
   ref: string,
   baseName: string,
   savePath: unknown,
-  info: JsonObj
+  info: JsonObj,
+  imagesOnly = false
 ): Promise<McpContent> {
   let image: { data: Buffer; mime: string };
   if (ref.startsWith('asset:')) {
@@ -440,6 +466,9 @@ async function imageResult(
     const match = /^data:([^;,]+);base64,(.*)$/s.exec(ref);
     if (!match) throw new Error('صيغة الصورة غير مدعومة.');
     image = { mime: match[1], data: Buffer.from(match[2], 'base64') };
+  }
+  if (imagesOnly && !image.mime.toLowerCase().startsWith('image/')) {
+    throw new Error(`الملف المرجعي ليس صورة (${image.mime}).`);
   }
   const ext = image.mime.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
   const savedTo = await saveDownload(
@@ -711,7 +740,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'get_scene',
     description:
-      'Get the full interconnected context of a scene in one call: project info, folder path, scene details, characters, ordered shots with their prompts and categorized files (images/videos/audio/other), folder contents, and scene-linked files.',
+      'Get the full interconnected context of a scene in one call: project info, folder path, scene details, characters, ordered shots with their prompts and categorized files (images/videos/audio/other), folder contents, and scene-linked files. Prompt refs return metadata only — use get_ref_image to view a ref image.',
     inputSchema: {
       type: 'object',
       required: ['sceneId'],
@@ -724,7 +753,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'get_shot',
     description:
-      'Get the full interconnected context of a shot in one call: project info, scene summary, folder path, shot details, characters from its scene, linked prompts (with resolved refs), and categorized files (images/videos/audio/other).',
+      'Get the full interconnected context of a shot in one call: project info, scene summary, folder path, shot details, characters from its scene, linked prompts (with resolved refs), and categorized files (images/videos/audio/other). Prompt refs return metadata only — use get_ref_image to view a ref image.',
     inputSchema: {
       type: 'object',
       required: ['shotId'],
@@ -916,6 +945,21 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'get_ref_image',
+    description:
+      'Visually inspect a prompt reference image (character, shot, or image file): returns an MCP image block and the local path of a saved copy. Rejects non-image files.',
+    inputSchema: {
+      type: 'object',
+      required: ['kind', 'sourceId'],
+      properties: {
+        projectId: { type: 'string' },
+        kind: { type: 'string', enum: ['character', 'shot', 'file'] },
+        sourceId: { type: 'string' },
+        savePath: { type: 'string', description: 'Absolute local path. Omitted = a new temp file. Never overwrites.' },
+      },
+    },
+  },
+  {
     name: 'delete_file',
     description: 'Permanently delete a project file, including its copy in cloud storage. Cannot be undone.',
     inputSchema: {
@@ -1049,7 +1093,7 @@ const TOOL_DEFINITIONS = [
   {
     name: 'list_prompts',
     description:
-      'List the AI generation prompts of a project with folder/shot locations and resolved refs. Optionally filter by sceneId, shotId, or folderId.',
+      'List the AI generation prompts of a project with folder/shot locations and resolved refs (metadata only — use get_ref_image to view a ref image). Optionally filter by sceneId, shotId, or folderId.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1622,6 +1666,46 @@ async function executeTool(
       return imageResult(db, String(project.id), image.ref, String(character.id), args.savePath, {
         characterId: character.id,
       });
+    }
+
+    case 'get_ref_image': {
+      const kind = String(args.kind ?? '');
+      const sourceId = String(args.sourceId ?? '');
+      if (!sourceId) throw new Error('sourceId مطلوب.');
+      if (kind === 'character') {
+        const character = arrayOf(project, 'characters').find((c) => c.id === sourceId);
+        if (!character) throw new Error('الشخصية غير موجودة.');
+        const image = characterImage(character);
+        if (!image) throw new Error('الشخصية ليس لها صورة.');
+        return imageResult(db, String(project.id), image.ref, sourceId, args.savePath, { kind, sourceId }, true);
+      }
+      if (kind === 'shot') {
+        const shot = arrayOf(project, 'shots').find((s) => s.id === sourceId);
+        if (!shot) throw new Error('اللقطة غير موجودة.');
+        const ref = typeof shot.imageDataUrl === 'string' ? shot.imageDataUrl : '';
+        if (!ref) throw new Error('اللقطة ليس لها صورة.');
+        return imageResult(db, String(project.id), ref, sourceId, args.savePath, { kind, sourceId }, true);
+      }
+      if (kind === 'file') {
+        const file = arrayOf(project, 'files').find((f) => f.id === sourceId);
+        if (!file) throw new Error('الملف غير موجود.');
+        if (typeof file.assetId !== 'string' || !file.assetId) {
+          throw new Error('الملف غير مرفوع على التخزين السحابي.');
+        }
+        if (typeof file.mimeType === 'string' && !file.mimeType.toLowerCase().startsWith('image/')) {
+          throw new Error(`الملف المرجعي ليس صورة (${file.mimeType}).`);
+        }
+        return imageResult(
+          db,
+          String(project.id),
+          `asset:${file.assetId}`,
+          sourceId,
+          args.savePath,
+          { kind, sourceId },
+          true
+        );
+      }
+      throw new Error('نوع مرجع غير معروف. القيم المسموح بها: character أو shot أو file.');
     }
 
     case 'set_character_image': {
