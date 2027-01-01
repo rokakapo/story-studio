@@ -147,7 +147,7 @@ export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, onChange, onNext
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-100 dark:bg-zinc-800 text-xs font-medium"
             >
               {word}
-              <button
+              <button data-edit
                 onClick={() => removeKeyword(word)}
                 className="text-zinc-400 hover:text-red-400"
               >
@@ -164,7 +164,7 @@ export const IdeaSection: React.FC<IdeaSectionProps> = ({ idea, onChange, onNext
             placeholder="مثال: ضباب، إضاءة دافئة، انعكاسات..."
             className="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-950 px-3 py-2 text-sm focus:outline-none focus:border-studio-yellow"
           />
-          <button
+          <button data-edit
             type="submit"
             className="px-4 py-2 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 text-sm font-semibold flex items-center gap-1.5"
           >

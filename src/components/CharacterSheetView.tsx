@@ -1,3 +1,4 @@
+import { AssetImg } from './AssetImage';
 import React, { useState } from 'react';
 import {
   Download,
@@ -98,7 +99,7 @@ export const CharacterSheetView: React.FC<CharacterSheetViewProps> = ({
         <div className="no-print flex flex-wrap items-center gap-2">
           {imageUrl && (
             <>
-              <label className="cursor-pointer px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow text-xs font-semibold flex items-center gap-1.5 transition">
+              <label data-edit className="cursor-pointer px-3 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow text-xs font-semibold flex items-center gap-1.5 transition">
                 <Upload className="w-3.5 h-3.5" />
                 {t('تغيير الصورة', 'Replace Image')}
                 <input
@@ -127,7 +128,7 @@ export const CharacterSheetView: React.FC<CharacterSheetViewProps> = ({
                 {t('طباعة / PDF', 'Print / PDF')}
               </button>
 
-              <button
+              <button data-edit
                 type="button"
                 onClick={() => setSheetImage(undefined)}
                 title={t('حذف الصورة', 'Remove image')}
@@ -143,7 +144,7 @@ export const CharacterSheetView: React.FC<CharacterSheetViewProps> = ({
       {/* Main Full-Image Area */}
       {imageUrl ? (
         <div className="group relative rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-950 overflow-hidden flex items-center justify-center p-2">
-          <img
+          <AssetImg
             src={imageUrl}
             alt={characterName}
             onClick={() => setPreviewOpen(true)}
@@ -160,7 +161,7 @@ export const CharacterSheetView: React.FC<CharacterSheetViewProps> = ({
           </button>
         </div>
       ) : (
-        <label
+        <label data-lock
           onDragOver={(e) => {
             e.preventDefault();
             setIsDragging(true);
@@ -233,7 +234,7 @@ export const CharacterSheetView: React.FC<CharacterSheetViewProps> = ({
               </div>
             </div>
             <div className="p-3 bg-black overflow-auto flex items-center justify-center">
-              <img
+              <AssetImg
                 src={imageUrl}
                 alt={characterName}
                 className="max-w-full max-h-[85vh] object-contain rounded"

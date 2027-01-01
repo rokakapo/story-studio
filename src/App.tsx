@@ -44,6 +44,10 @@ import { InviteAcceptModal } from './components/InviteAcceptModal';
 import { UpdateBanner } from './components/UpdateBanner';
 import { McpModal } from './components/McpModal';
 import { LangToggle, useI18n } from './lib/i18n';
+import { applyExternal, applyPull, applyPushResult, markDirty } from './lib/sync';
+import { AssetContext } from './components/AssetImage';
+import { ActivityBell } from './components/ActivityBell';
+import { canEdit, canEditKey, Section } from './lib/permissions';
 
 const TABS: Array<{ id: StudioTab; label: string; step: number; icon: React.ReactNode }> = [
   { id: 'idea', label: 'الفكرة', step: 1, icon: <Sparkles className="w-4 h-4" /> },
@@ -74,7 +78,7 @@ export default function App() {
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
-  const dirtyProjectIdsRef = useRef<Set<string>>(new Set());
+  const syncingRef = useRef(false);
   const refreshTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -102,9 +106,8 @@ export default function App() {
         return refreshed.accessToken;
       } catch {
         // Refresh token itself expired (30 days) — clear session cleanly to show login
-        dirtyProjectIdsRef.current.clear();
         setDb((prev) =>
-          prev ? { ...prev, auth: null, projects: [], activeProjectId: '' } : prev
+          prev ? { ...prev, auth: null, projects: [], sync: {}, activeProjectId: '' } : prev
         );
         return null;
       }
@@ -128,18 +131,7 @@ export default function App() {
     if (!isOnline || !db?.auth?.accessToken || !db?.cloudflare?.workerUrl) return;
     fetchCloudProjects(db.cloudflare.workerUrl, db.auth.accessToken)
       .then((cloudProjects) => {
-        setDb((prev) =>
-          prev
-            ? {
-                ...prev,
-                projects: cloudProjects,
-                activeProjectId:
-                  prev.activeProjectId && cloudProjects.some((p) => p.id === prev.activeProjectId)
-                    ? prev.activeProjectId
-                    : cloudProjects[0]?.id ?? '',
-              }
-            : prev
-        );
+        setDb((prev) => (prev ? applyPull(prev, cloudProjects) : prev));
       })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -154,15 +146,7 @@ export default function App() {
             loaded.cloudflare.workerUrl,
             loaded.auth.accessToken
           );
-          setDb((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  projects: cloudProjects,
-                  activeProjectId: cloudProjects[0]?.id ?? '',
-                }
-              : prev
-          );
+          setDb((prev) => (prev ? applyPull(prev, cloudProjects) : prev));
         } catch {
           // Stay offline-first with local cache if unreachable
         }
@@ -176,7 +160,7 @@ export default function App() {
     if (!api?.onMcpDataUpdated) return;
     return api.onMcpDataUpdated((nextDb) => {
       if (nextDb && Array.isArray(nextDb.projects)) {
-        setDb(nextDb);
+        setDb((prev) => (prev ? applyExternal(prev, nextDb) : nextDb));
         setSyncMessage(t('تم التحديث عبر MCP', 'Updated via MCP'));
         window.setTimeout(() => setSyncMessage(''), 2500);
       }
@@ -195,35 +179,38 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [db]);
 
-  // Debounced auto-sync dirty projects to Cloudflare D1 when signed in
+  // Debounced auto-sync of unsaved projects; the server merges them with other people's edits
   useEffect(() => {
-    if (!db?.auth || dirtyProjectIdsRef.current.size === 0) return;
+    if (!db?.auth || syncingRef.current) return;
     const auth = db.auth;
     const workerUrl = db.cloudflare.workerUrl;
-    const idsToSync = Array.from(dirtyProjectIdsRef.current);
+    const project = db.projects.find((p) => db.sync?.[p.id]?.dirty);
+    if (!project) return;
+    const base = db.sync?.[project.id]?.base;
 
     const timer = window.setTimeout(async () => {
-      for (const id of idsToSync) {
-        const proj = db.projects.find((p) => p.id === id);
-        if (!proj) {
-          dirtyProjectIdsRef.current.delete(id);
-          continue;
-        }
-        try {
-          setIsSyncing(true);
-          const res = await syncProjectToCloud(workerUrl, auth.accessToken, proj);
-          dirtyProjectIdsRef.current.delete(id);
-          setSyncMessage(
-            t(`تم الحفظ السحابي (v${res.version})`, `Cloud saved (v${res.version})`)
-          );
-          window.setTimeout(() => setSyncMessage(''), 2500);
-        } catch (err) {
-          setSyncMessage(
-            err instanceof Error ? err.message : t('تعذرت المزامنة السحابية', 'Cloud sync failed')
-          );
-        } finally {
-          setIsSyncing(false);
-        }
+      syncingRef.current = true;
+      setIsSyncing(true);
+      try {
+        const res = await syncProjectToCloud(workerUrl, auth.accessToken, project, base);
+        syncingRef.current = false;
+        setDb((prev) => (prev ? applyPushResult(prev, project, res.data, res.conflicts) : prev));
+        setSyncMessage(
+          res.rejected?.length
+            ? t('بعض التعديلات لم تُحفظ: دورك لا يسمح بها', 'Some changes were not saved: your role does not allow them')
+            : res.conflicts.length
+            ? t('تم الحفظ مع تعارض — راجع الإشعارات', 'Saved with a conflict — see notifications')
+            : t(`تم الحفظ السحابي (v${res.version})`, `Cloud saved (v${res.version})`)
+        );
+        window.setTimeout(() => setSyncMessage(''), 3000);
+      } catch (err) {
+        // Stays marked unsaved; the next edit or reconnect retries
+        syncingRef.current = false;
+        setSyncMessage(
+          err instanceof Error ? err.message : t('تعذرت المزامنة السحابية', 'Cloud sync failed')
+        );
+      } finally {
+        setIsSyncing(false);
       }
     }, 1000);
 
@@ -243,18 +230,9 @@ export default function App() {
       currentAuthToken,
       currentActiveProjectId,
       async (event) => {
-        // Avoid overwriting local unsaved edits currently waiting in the debounce queue
-        if (dirtyProjectIdsRef.current.has(event.projectId)) return;
         try {
           const cloudProjects = await fetchCloudProjects(currentWorkerUrl, currentAuthToken);
-          setDb((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  projects: cloudProjects,
-                }
-              : prev
-          );
+          setDb((prev) => (prev ? applyPull(prev, cloudProjects) : prev));
           setSyncMessage(
             event.by
               ? t(`تحديث مباشر من ${event.by}`, `Live update from ${event.by}`)
@@ -279,38 +257,35 @@ export default function App() {
   const activeProject =
     db.projects.find((p) => p.id === db.activeProjectId) ?? db.projects[0] ?? null;
 
-  const updateProject = (patch: Partial<FilmProject>) => {
-    if (!activeProject) return;
-    const updated: FilmProject = {
-      ...activeProject,
-      ...patch,
-      updatedAt: new Date().toISOString(),
-    };
-    dirtyProjectIdsRef.current.add(updated.id);
-    setDb((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        projects: prev.projects.map((p) => (p.id === updated.id ? updated : p)),
-      };
-    });
-  };
+  const readOnly =
+    !!activeProject && activeTab !== 'team' && !canEdit(activeProject.myRole, activeTab as Section);
 
   const updateProjectWith = (
     projectId: string,
     fn: (p: FilmProject) => Partial<FilmProject>
   ) => {
-    dirtyProjectIdsRef.current.add(projectId);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            projects: prev.projects.map((p) =>
-              p.id === projectId ? { ...p, ...fn(p), updatedAt: new Date().toISOString() } : p
-            ),
-          }
-        : prev
-    );
+    setDb((prev) => {
+      const project = prev?.projects.find((p) => p.id === projectId);
+      if (!prev || !project) return prev;
+      // Drop changes the member's role does not allow (the server enforces this too)
+      const patch = Object.fromEntries(
+        Object.entries(fn(project)).filter(([key]) => canEditKey(project.myRole, key))
+      ) as Partial<FilmProject>;
+      if (!Object.keys(patch).length) return prev;
+      return markDirty(
+        {
+          ...prev,
+          projects: prev.projects.map((p) =>
+            p.id === projectId ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p
+          ),
+        },
+        projectId
+      );
+    });
+  };
+
+  const updateProject = (patch: Partial<FilmProject>) => {
+    if (activeProject) updateProjectWith(activeProject.id, () => patch);
   };
 
   const createProject = (title: string, projectType: ProjectType = 'film') => {
@@ -341,30 +316,23 @@ export default function App() {
       team: [],
       files: [],
     };
-    dirtyProjectIdsRef.current.add(newProj.id);
     setDb((prev) =>
       prev
-        ? {
-            ...prev,
-            projects: [newProj, ...prev.projects],
-            activeProjectId: newProj.id,
-          }
+        ? markDirty(
+            {
+              ...prev,
+              projects: [newProj, ...prev.projects],
+              activeProjectId: newProj.id,
+            },
+            newProj.id
+          )
         : prev
     );
     setActiveTab('idea');
   };
 
   const toggleArchive = (id: string) => {
-    dirtyProjectIdsRef.current.add(id);
-    setDb((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === id ? { ...p, archived: !p.archived, updatedAt: new Date().toISOString() } : p
-        ),
-      };
-    });
+    updateProjectWith(id, (p) => ({ archived: !p.archived }));
   };
 
   const deleteProject = (id: string) => {
@@ -380,12 +348,13 @@ export default function App() {
   const updateAuth = async (auth: AuthSession | null) => {
     if (!auth) {
       // Clear cached projects on logout so no data from the previous user remains visible
-      dirtyProjectIdsRef.current.clear();
       setDb((prev) =>
         prev
           ? {
               ...prev,
               auth: null,
+              sync: {},
+              conflicts: [],
               projects: [],
               activeProjectId: '',
             }
@@ -399,16 +368,7 @@ export default function App() {
     setSyncMessage(t('جاري جلب مشاريعك من السحابة...', 'Loading your projects...'));
     try {
       const cloudProjects = await fetchCloudProjects(db.cloudflare.workerUrl, auth.accessToken);
-      setDb((prev) =>
-        prev
-          ? {
-              ...prev,
-              auth,
-              projects: cloudProjects,
-              activeProjectId: cloudProjects[0]?.id ?? '',
-            }
-          : prev
-      );
+      setDb((prev) => (prev ? applyPull({ ...prev, auth }, cloudProjects) : prev));
       setSyncMessage(
         cloudProjects.length > 0
           ? t(`تم تحميل ${cloudProjects.length} مشروع`, `Loaded ${cloudProjects.length} project(s)`)
@@ -436,8 +396,10 @@ export default function App() {
       const res = await syncProjectToCloud(
         db.cloudflare.workerUrl,
         db.auth.accessToken,
-        activeProject
+        activeProject,
+        db.sync?.[activeProject.id]?.base
       );
+      setDb((prev) => (prev ? applyPushResult(prev, activeProject, res.data, res.conflicts) : prev));
       setSyncMessage(t(`تمت المزامنة (v${res.version})`, `Synced (v${res.version})`));
       window.setTimeout(() => setSyncMessage(''), 3000);
     } catch (err) {
@@ -713,6 +675,16 @@ export default function App() {
               )}
 
               <LangToggle />
+              {activeProject && (
+                <ActivityBell
+                  workerUrl={db.cloudflare.workerUrl}
+                  token={db.auth?.accessToken}
+                  userId={db.auth?.user.id}
+                  projectId={activeProject.id}
+                  refreshKey={db.sync?.[activeProject.id]?.base}
+                  conflicts={db.conflicts ?? []}
+                />
+              )}
 
               <button
                 type="button"
@@ -784,7 +756,21 @@ export default function App() {
         </header>
 
         {/* Scrollable Body */}
-        <section className="flex-1 overflow-y-auto studio-scrollbar p-6">
+        <AssetContext.Provider
+          value={{
+            workerUrl: db.cloudflare.workerUrl,
+            token: db.auth?.accessToken,
+            projectId: activeProject.id,
+          }}
+        >
+        <section
+          className={`flex-1 overflow-y-auto studio-scrollbar p-6 ${readOnly ? 'read-only' : ''}`}
+        >
+          {readOnly && (
+            <div className="max-w-6xl mx-auto mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-600 dark:text-amber-300">
+              {t('عرض فقط — دورك لا يسمح بالتعديل في هذا القسم.', 'View only — your role cannot edit this section.')}
+            </div>
+          )}
           {activeTab === 'idea' && (
             <IdeaSection
               idea={activeProject.idea}
@@ -856,6 +842,7 @@ export default function App() {
             />
           )}
         </section>
+        </AssetContext.Provider>
         </>
         )}
       </main>

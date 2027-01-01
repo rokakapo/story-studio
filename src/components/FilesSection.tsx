@@ -297,7 +297,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
             {t('التخزين السحابي متصل', 'Cloud Storage Ready')}
           </span>
 
-          <label className="cursor-pointer px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-semibold text-sm flex items-center gap-1.5 transition">
+          <label data-edit className="cursor-pointer px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-semibold text-sm flex items-center gap-1.5 transition">
             {uploading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
@@ -496,7 +496,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                       </button>
                     )}
 
-                    <button
+                    <button data-edit
                       type="button"
                       onClick={() => removeFile(file)}
                       title={t('حذف الملف', 'Delete file')}
@@ -614,7 +614,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                       {isSynced ? t('متزامن', 'Synced') : t('غير مرفوع', 'Metadata only')}
                     </span>
 
-                    <button
+                    <button data-edit
                       onClick={() => removeFile(file)}
                       title={t('حذف الملف', 'Delete file')}
                       className="p-2 rounded-lg text-zinc-400 hover:text-red-400 hover:bg-red-500/10"

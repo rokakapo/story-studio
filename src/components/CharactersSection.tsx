@@ -1,3 +1,4 @@
+import { AssetImg } from './AssetImage';
 import React, { useState } from 'react';
 import { FileUser, LayoutTemplate, Plus, Search, Trash2, Users } from 'lucide-react';
 import { Character, CharacterSheet, SceneItem } from '../types';
@@ -76,7 +77,7 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
               <Users className="w-4 h-4 text-studio-yellow" />
               الشخصيات ({characters.length})
             </span>
-            <button
+            <button data-edit
               type="button"
               onClick={addCharacter}
               className="px-2.5 py-1 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 text-xs font-semibold flex items-center gap-1 transition"
@@ -88,7 +89,7 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
 
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-zinc-500 absolute right-2.5 top-1/2 -translate-y-1/2" />
-            <input
+            <input data-view
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -121,7 +122,7 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
                     style={{ backgroundColor: char.color }}
                   >
                     {char.sheet?.fullSheetImage ?? char.sheet?.heroImage ? (
-                      <img
+                      <AssetImg
                         src={char.sheet?.fullSheetImage ?? char.sheet?.heroImage}
                         alt={char.name}
                         className="w-full h-full object-cover"
@@ -219,7 +220,7 @@ export const CharactersSection: React.FC<CharactersSectionProps> = ({
                   </div>
                   <span className="font-bold text-lg">{active.name}</span>
                 </div>
-                <button
+                <button data-edit
                   onClick={() => deleteCharacter(active.id)}
                   className="text-xs text-red-500 hover:text-red-400 flex items-center gap-1 px-2.5 py-1.5 rounded-lg hover:bg-red-500/10"
                 >

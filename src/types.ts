@@ -218,7 +218,19 @@ export interface AuthSession {
   refreshToken: string;
 }
 
+export interface SyncConflict {
+  id: string;
+  at: string;
+  projectId: string;
+  label: string;
+  field: string;
+  mine: string;
+}
+
 export interface StudioDatabase {
+  // Last server snapshot per project (merge base) and whether it has unsaved edits
+  sync?: Record<string, { base?: FilmProject; dirty?: boolean }>;
+  conflicts?: SyncConflict[];
   projects: FilmProject[];
   activeProjectId: string;
   darkMode: boolean;

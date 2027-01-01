@@ -1,3 +1,4 @@
+import { AssetImg } from './AssetImage';
 import React, { useEffect, useState } from 'react';
 import {
   Camera,
@@ -145,7 +146,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
 
         <div className="flex flex-wrap items-center gap-2">
           {isSeries && episodes.length > 0 && (
-            <select
+            <select data-view
               value={filterEpId}
               onChange={(e) => {
                 setFilterEpId(e.target.value);
@@ -163,7 +164,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
             </select>
           )}
 
-          <select
+          <select data-view
             value={filterSceneId}
             onChange={(e) => {
               setFilterSceneId(e.target.value);
@@ -217,7 +218,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
             معاينة Animatic
           </button>
 
-          <button
+          <button data-edit
             onClick={addShot}
             className="px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-semibold text-sm flex items-center gap-1.5"
           >
@@ -237,7 +238,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
               {/* Frame canvas */}
               <div className="relative aspect-video bg-zinc-950 flex items-center justify-center border-b border-zinc-800 group overflow-hidden">
                 {shot.imageDataUrl ? (
-                  <img
+                  <AssetImg
                     src={shot.imageDataUrl}
                     alt={shot.title}
                     className="w-full h-full object-cover"
@@ -254,7 +255,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                   #{idx + 1}
                 </span>
 
-                <label className="absolute bottom-2 left-2 cursor-pointer px-2.5 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
+                <label data-edit className="absolute bottom-2 left-2 cursor-pointer px-2.5 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">
                   <Upload className="w-3.5 h-3.5" />
                   رفع صورة/رسم
                   <input
@@ -274,7 +275,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                     onChange={(e) => updateShot(shot.id, { title: e.target.value })}
                     className="font-bold text-sm bg-transparent border-b border-transparent focus:border-studio-yellow focus:outline-none w-full"
                   />
-                  <button
+                  <button data-edit
                     onClick={() => deleteShot(shot.id)}
                     className="text-zinc-500 hover:text-red-400 p-1"
                   >
@@ -434,7 +435,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
             <div className="max-h-[70vh] overflow-y-auto studio-scrollbar">
               {activeAnimaticShot.imageDataUrl && (
                 <div className="h-[48vh] bg-black flex items-center justify-center">
-                  <img
+                  <AssetImg
                     src={activeAnimaticShot.imageDataUrl}
                     alt={activeAnimaticShot.title}
                     className="w-full h-full object-contain"

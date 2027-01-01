@@ -108,27 +108,45 @@ function assertCanManageTeam(project: JsonObj) {
   }
 }
 
+// Sends the last server snapshot as `base` so the server merges instead of overwriting,
+// then adopts the merged result (images come back as "asset:<id>" references).
 async function pushProjectToCloud(db: JsonObj, project: JsonObj): Promise<JsonObj | null> {
   const auth = getAuth(db);
   if (!auth) return null;
+  const id = String(project.id);
+  const sync = (db.sync ?? {}) as Record<string, { base?: JsonObj; dirty?: boolean }>;
+  db.sync = sync;
+  sync[id] = { ...sync[id], dirty: true };
+
   const workerUrl = getWorkerUrl(db);
-  const res = await fetch(`${workerUrl}/api/projects/${encodeURIComponent(String(project.id))}`, {
+  const res = await fetch(`${workerUrl}/api/projects/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${auth.accessToken}`,
     },
     body: JSON.stringify({
-      id: project.id,
+      id,
       title: project.title,
       subtitle: project.subtitle ?? '',
       archived: Boolean(project.archived),
       data: project,
+      base: sync[id]?.base,
+      source: 'mcp',
     }),
   });
   const data = (await res.json().catch(() => ({}))) as JsonObj;
   if (!res.ok) {
     throw new Error(String(data.error ?? `فشل الحفظ السحابي (${res.status})`));
+  }
+  if (data.data) {
+    const remote = { ...(data.data as JsonObj), myRole: project.myRole, updatedAt: data.updatedAt };
+    for (const key of Object.keys(project)) delete project[key];
+    Object.assign(project, remote);
+    sync[id] = { base: remote, dirty: false };
+  }
+  if (Array.isArray(data.rejected) && data.rejected.length) {
+    throw new Error(`دورك لا يسمح بتعديل: ${data.rejected.join('، ')} — لم يُحفظ هذا الجزء.`);
   }
   return data;
 }
@@ -137,8 +155,8 @@ function arrayOf(obj: JsonObj, key: string): JsonObj[] {
   return Array.isArray(obj[key]) ? (obj[key] as JsonObj[]) : [];
 }
 
-// The whole project is stored in one D1 row (2 MB limit), so shot frames must stay small.
-const MAX_SHOT_IMAGE_BYTES = 60 * 1024;
+// The server moves frames to R2; this only keeps the upload request reasonably small.
+const MAX_SHOT_IMAGE_BYTES = 600 * 1024;
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 const UPLOAD_TYPES: Record<string, { mime: string; category: string }> = {
@@ -164,9 +182,9 @@ async function loadShotImage(imagePath: string): Promise<string> {
   if (source.isEmpty()) throw new Error(`تعذر قراءة الصورة: ${imagePath}`);
 
   const { width } = source.getSize();
-  for (const maxWidth of [960, 800, 640, 480]) {
+  for (const maxWidth of [1920, 1600, 1280, 960]) {
     const image = width > maxWidth ? source.resize({ width: maxWidth, quality: 'best' }) : source;
-    for (const quality of [80, 70, 60]) {
+    for (const quality of [90, 80, 70]) {
       const jpeg = image.toJPEG(quality);
       if (jpeg.length <= MAX_SHOT_IMAGE_BYTES) {
         return `data:image/jpeg;base64,${jpeg.toString('base64')}`;

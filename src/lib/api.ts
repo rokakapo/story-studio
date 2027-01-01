@@ -1,3 +1,4 @@
+import type { MergeConflict } from './merge';
 import { AuthSession, FilmProject } from '../types';
 
 function cleanBase(workerUrl: string): string {
@@ -135,8 +136,16 @@ export async function fetchCloudProjects(
 export async function syncProjectToCloud(
   baseUrl: string,
   token: string,
-  project: FilmProject
-): Promise<{ ok: boolean; version: number; updatedAt: string }> {
+  project: FilmProject,
+  base?: FilmProject
+): Promise<{
+  ok: boolean;
+  version: number;
+  updatedAt: string;
+  data: FilmProject;
+  conflicts: MergeConflict[];
+  rejected?: string[];
+}> {
   return request(
     baseUrl,
     `/api/projects/${encodeURIComponent(project.id)}`,
@@ -148,10 +157,36 @@ export async function syncProjectToCloud(
         subtitle: project.subtitle,
         archived: project.archived,
         data: project,
+        base,
       }),
     },
     token
   );
+}
+
+export interface ActivityEntry {
+  entryId: string;
+  action: string;
+  at: string;
+  userId: string;
+  userName: string;
+  name?: string;
+  fields?: string[];
+  source?: string;
+}
+
+export async function fetchProjectActivity(
+  baseUrl: string,
+  token: string,
+  projectId: string
+): Promise<ActivityEntry[]> {
+  const res = await request<{ activity: ActivityEntry[] }>(
+    baseUrl,
+    `/api/projects/${encodeURIComponent(projectId)}/activity`,
+    {},
+    token
+  );
+  return res.activity ?? [];
 }
 
 export interface CloudMemberRow {

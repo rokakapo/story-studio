@@ -155,14 +155,14 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
+          <button data-edit
             onClick={() => addScene(true)}
             className="px-3.5 py-2 rounded-lg border border-orange-400/50 text-orange-600 dark:text-orange-400 hover:bg-orange-500/10 text-sm font-semibold flex items-center gap-1.5 transition"
           >
             <Flame className="w-4 h-4" />
             إضافة هووك
           </button>
-          <button
+          <button data-edit
             onClick={() => addScene(false)}
             className="px-3.5 py-2 rounded-lg border border-zinc-300 dark:border-zinc-700 hover:border-studio-yellow text-sm font-semibold flex items-center gap-1.5 transition"
           >
@@ -187,7 +187,7 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
               <Tv className="w-4 h-4" />
               {t('الحلقات (Episodes)', 'Episodes')} ({episodes.length})
             </div>
-            <button
+            <button data-edit
               type="button"
               onClick={addEpisode}
               className="px-3 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 text-xs font-semibold flex items-center gap-1 transition"
@@ -259,7 +259,7 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
                   <option value="قيد الإنتاج">{t('قيد الإنتاج', 'In Production')}</option>
                   <option value="مكتمل">{t('مكتمل', 'Done')}</option>
                 </select>
-                <button
+                <button data-edit
                   type="button"
                   onClick={() => deleteEpisode(ep.id)}
                   className="sm:col-span-1 rounded-lg border border-red-500/30 text-red-400 hover:bg-red-500/10 flex items-center justify-center py-1.5"
@@ -312,7 +312,7 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                <div data-edit className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                   <button
                     title="تحريك لأعلى"
                     disabled={idx === 0}
@@ -506,7 +506,7 @@ export const ScenesSection: React.FC<ScenesSectionProps> = ({
                       {characters.map((char) => {
                         const active = scene.characterIds.includes(char.id);
                         return (
-                          <button
+                          <button data-lock
                             key={char.id}
                             type="button"
                             onClick={() => toggleCharacter(scene, char.id)}

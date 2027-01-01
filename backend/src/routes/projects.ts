@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppVariables, Env, ProjectRole } from '../env';
 import { verifyJwt, randomToken, sha256Hex } from '../lib/crypto';
 import { requireAuth } from '../middleware/auth';
+import { cleanData, extractImages, recordActivity, saveExistingProject, storeImages } from '../lib/projectStore';
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -125,14 +126,28 @@ projectRoutes.get('/', async (c) => {
   });
 });
 
-// Upsert / sync a full project snapshot
+// Upsert / sync a full project snapshot. Updates are three-way merged against `base`,
+// the last server snapshot the client edited, so nobody's work is overwritten.
 const upsertSchema = z.object({
   id: z.string().min(1).max(120),
   title: z.string().min(1).max(200),
   subtitle: z.string().max(300).optional().default(''),
   archived: z.boolean().optional().default(false),
   data: z.record(z.unknown()),
+  base: z.record(z.unknown()).optional(),
+  source: z.enum(['app', 'mcp']).optional().default('app'),
 });
+
+function visibleData(data: Record<string, unknown>, role: string) {
+  if (ROLE_MANAGERS.includes(role) || !Array.isArray(data.team)) return data;
+  return {
+    ...data,
+    team: data.team.map((member) => {
+      const { inviteUrl: _hidden, ...rest } = member as Record<string, unknown>;
+      return rest;
+    }),
+  };
+}
 
 projectRoutes.put('/:id', async (c) => {
   const user = c.get('user');
@@ -142,77 +157,91 @@ projectRoutes.put('/:id', async (c) => {
   if (!parsed.success) {
     return c.json({ error: 'بيانات المشروع غير صالحة' }, 400);
   }
+  const { base, source, title, subtitle, archived } = parsed.data;
+  const incoming = { ...parsed.data.data, id: projectId, title, subtitle, archived };
 
-  const existing = await c.env.DB.prepare('SELECT id, version FROM projects WHERE id = ?')
+  const existing = await c.env.DB.prepare('SELECT id FROM projects WHERE id = ?')
     .bind(projectId)
-    .first<{ id: string; version: number }>();
-
-  const now = new Date().toISOString();
+    .first();
 
   if (!existing) {
+    const now = new Date().toISOString();
+    const images = new Map();
+    const data = (await extractImages(projectId, cleanData(incoming), images)) as Record<string, unknown>;
     await c.env.DB.batch([
       c.env.DB.prepare(
         'INSERT INTO projects (id, owner_id, title, subtitle, data_json, version, archived, updated_at, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)'
-      ).bind(
-        projectId,
-        user.id,
-        parsed.data.title,
-        parsed.data.subtitle,
-        JSON.stringify(parsed.data.data),
-        parsed.data.archived ? 1 : 0,
-        now,
-        now
-      ),
+      ).bind(projectId, user.id, title, subtitle, JSON.stringify(data), archived ? 1 : 0, now, now),
       c.env.DB.prepare(
         'INSERT INTO project_members (project_id, user_id, role, added_at) VALUES (?, ?, ?, ?)'
       ).bind(projectId, user.id, 'owner', now),
     ]);
-
-    return c.json({ ok: true, id: projectId, version: 1, updatedAt: now }, 201);
+    await storeImages(c.env, projectId, user.id, images);
+    await recordActivity(c.env, projectId, user.id, source, [
+      { action: 'add', kind: 'project', id: 'project', name: title, fields: [] },
+    ]);
+    return c.json({ ok: true, id: projectId, version: 1, updatedAt: now, data, conflicts: [] }, 201);
   }
 
   const role = await getMemberRole(c.env, projectId, user.id);
   if (!role || role === 'viewer') {
     return c.json({ error: 'ليست لديك صلاحية لتعديل هذا المشروع' }, 403);
   }
+  // Older app versions would overwrite other people's work
+  if (!base) {
+    return c.json({ error: 'حدّث التطبيق لآخر إصدار لحفظ التعديلات' }, 428);
+  }
 
-  const nextVersion = existing.version + 1;
-  await c.env.DB.prepare(
-    'UPDATE projects SET title = ?, subtitle = ?, data_json = ?, version = ?, archived = ?, updated_at = ? WHERE id = ?'
-  )
-    .bind(
-      parsed.data.title,
-      parsed.data.subtitle,
-      JSON.stringify(parsed.data.data),
-      nextVersion,
-      parsed.data.archived ? 1 : 0,
-      now,
-      projectId
-    )
-    .run();
+  const saved = await saveExistingProject(c.env, projectId, user.id, source, incoming, base, role);
+  if (!saved) return c.json({ error: 'المشروع غير موجود' }, 404);
 
-  await c.env.DB.prepare(
-    'INSERT INTO activity_logs (id, project_id, user_id, action, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-  )
-    .bind(
-      crypto.randomUUID(),
+  if (saved.changed) {
+    await broadcastUpdate(c.env, projectId, {
+      type: 'project.updated',
       projectId,
-      user.id,
-      'project.updated',
-      JSON.stringify({ version: nextVersion }),
-      now
-    )
-    .run();
+      version: saved.version,
+      by: user.name,
+      updatedAt: saved.updatedAt,
+    });
+  }
 
-  await broadcastUpdate(c.env, projectId, {
-    type: 'project.updated',
-    projectId,
-    version: nextVersion,
-    by: user.name,
-    updatedAt: now,
+  return c.json({
+    ok: true,
+    id: projectId,
+    version: saved.version,
+    updatedAt: saved.updatedAt,
+    data: visibleData(saved.data, role),
+    conflicts: saved.conflicts,
+    rejected: saved.rejected,
   });
+});
 
-  return c.json({ ok: true, id: projectId, version: nextVersion, updatedAt: now });
+projectRoutes.get('/:id/activity', async (c) => {
+  const user = c.get('user');
+  const projectId = c.req.param('id');
+  const role = await getMemberRole(c.env, projectId, user.id);
+  if (!role) return c.json({ error: 'غير مصرح لك بعرض سجل هذا المشروع' }, 403);
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.action, a.details_json, a.created_at, a.user_id, u.name AS user_name
+     FROM activity_logs a LEFT JOIN users u ON u.id = a.user_id
+     WHERE a.project_id = ? AND a.action != 'project.updated'
+     ORDER BY a.created_at DESC LIMIT 60`
+  )
+    .bind(projectId)
+    .all<{ id: string; action: string; details_json: string; created_at: string; user_id: string; user_name: string }>();
+
+  return c.json({
+    activity: (results ?? []).map((r) => ({
+      id: r.id,
+      action: r.action,
+      at: r.created_at,
+      userId: r.user_id,
+      userName: r.user_name ?? '',
+      ...(JSON.parse(r.details_json || '{}') as Record<string, unknown>),
+      entryId: r.id,
+    })),
+  });
 });
 
 const ROLE_MANAGERS = ['owner', 'director', 'producer', 'creative_director'];

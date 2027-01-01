@@ -54,3 +54,13 @@
     padding: 0 !important;
   }
 }
+
+/* Sections the member's role cannot edit */
+.read-only [data-edit] {
+  display: none !important;
+}
+.read-only :is(input, textarea, select):not([data-view]),
+.read-only [data-lock] {
+  pointer-events: none;
+  opacity: 0.75;
+}

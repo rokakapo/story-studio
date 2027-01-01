@@ -99,7 +99,10 @@ function collectRefs(project: FilmProject): ResolvedRef[] {
     });
   });
 
-  return out;
+  // Frames and sheet images already moved to R2 are referenced as "asset:<id>"
+  return out.map((r) =>
+    r.src?.startsWith('asset:') ? { ...r, assetId: r.src.slice(6), src: undefined, ext: 'jpg' } : r
+  );
 }
 
 const refKey = (r: PromptRef) =>
@@ -286,7 +289,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
             )}
           </p>
         </div>
-        <button
+        <button data-edit
           onClick={addPrompt}
           className="px-4 py-2 rounded-lg bg-studio-yellow hover:bg-studio-yellow-hover text-zinc-950 font-semibold text-sm flex items-center gap-1.5"
         >
@@ -358,7 +361,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
                     <span className="absolute top-1 start-1 text-[10px] px-1.5 rounded bg-black/70 text-white">
                       Image {i + 1}
                     </span>
-                    <button
+                    <button data-edit
                       onClick={() =>
                         patchPrompt(p.id, (cur) => ({ refs: cur.refs.filter((x) => x.id !== r.id) }))
                       }
@@ -369,13 +372,13 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
                     </button>
                   </div>
                   <div className="flex items-center gap-1 mt-1" dir="ltr">
-                    <button onClick={() => moveRef(p.id, i, -1)} disabled={i === 0} className="disabled:opacity-30">
+                    <button data-edit onClick={() => moveRef(p.id, i, -1)} disabled={i === 0} className="disabled:opacity-30">
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
                     <span className="flex-1 truncate text-[11px] text-zinc-500 text-center" title={found?.label}>
                       {found?.label ?? t('محذوف', 'Missing')}
                     </span>
-                    <button
+                    <button data-edit
                       onClick={() => moveRef(p.id, i, 1)}
                       disabled={i === p.refs.length - 1}
                       className="disabled:opacity-30"
@@ -386,14 +389,14 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
                 </div>
               );
             })}
-            <button
+            <button data-edit
               onClick={() => setPickerFor(p.id)}
               className="w-28 h-24 rounded-lg border border-dashed border-zinc-400 dark:border-zinc-600 text-xs text-zinc-500 flex flex-col items-center justify-center gap-1"
             >
               <Plus className="w-4 h-4" />
               {t('من المشروع', 'From project')}
             </button>
-            <label className="cursor-pointer w-28 h-24 rounded-lg border border-dashed border-zinc-400 dark:border-zinc-600 text-xs text-zinc-500 flex flex-col items-center justify-center gap-1">
+            <label data-edit className="cursor-pointer w-28 h-24 rounded-lg border border-dashed border-zinc-400 dark:border-zinc-600 text-xs text-zinc-500 flex flex-col items-center justify-center gap-1">
               <Upload className="w-4 h-4" />
               {busyId === p.id ? t('جاري الرفع...', 'Uploading...') : t('رفع ريفرنس', 'Upload')}
               <input
@@ -428,7 +431,7 @@ export const PromptsSection: React.FC<PromptsSectionProps> = ({
               <Download className="w-4 h-4" />
               {t('تحميل الريفرنس', 'Download references')}
             </button>
-            <button
+            <button data-edit
               onClick={() => {
                 if (window.confirm(t('حذف البرومبت؟', 'Delete this prompt?'))) {
                   savePrompts((list) => list.filter((x) => x.id !== p.id));

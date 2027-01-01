@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { AppVariables, Env } from '../env';
 import { requireAuth } from '../middleware/auth';
+import { canEdit } from '../../../src/lib/permissions';
 
 export const assetRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -18,7 +19,7 @@ assetRoutes.post('/:projectId', async (c) => {
     .bind(projectId, user.id)
     .first<{ role: string }>();
 
-  if (!member || member.role === 'viewer') {
+  if (!member || !canEdit(member.role, 'files')) {
     return c.json({ error: 'غير مصرح لك برفع ملفات لهذا المشروع' }, 403);
   }
 
@@ -106,7 +107,7 @@ assetRoutes.delete('/:projectId/:assetId', async (c) => {
   )
     .bind(projectId, user.id)
     .first<{ role: string }>();
-  if (!member || member.role === 'viewer') {
+  if (!member || !canEdit(member.role, 'files')) {
     return c.json({ error: 'غير مصرح لك بحذف ملفات هذا المشروع' }, 403);
   }
 
