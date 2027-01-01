@@ -21,6 +21,7 @@ import { AssetCategory, AuthSession, ProjectFile, SceneItem } from '../types';
 import { formatBytes, uid } from '../lib/storage';
 import { deleteProjectAsset, fetchProjectAssetBlob, uploadProjectAsset } from '../lib/api';
 import { useI18n } from '../lib/i18n';
+import { resolveImage } from './AssetImage';
 
 interface FilesSectionProps {
   projectId: string;
@@ -96,49 +97,27 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
     }
   }, [viewMode]);
 
-  // Revoke object URLs on unmount to avoid memory leaks
-  useEffect(() => {
-    return () => {
-      Object.values(previewUrlsRef.current).forEach((u) => URL.revokeObjectURL(u));
-    };
-  }, []);
-
   const visible =
     selectedCat === 'الكل' ? files : files.filter((f) => f.category === selectedCat);
 
-  // Auto-load image thumbnails from R2 for synced image files
+  // Auto-load image and video thumbnails from R2 (cached for the whole session)
   useEffect(() => {
     if (!auth?.accessToken) return;
-    const token = auth.accessToken;
-    const imageFilesToLoad = visible.filter(
-      (f) =>
-        f.category === 'مراجع صور' &&
-        f.syncState === 'متزامن مع R2' &&
-        f.assetId &&
-        !previewUrlsRef.current[f.id] &&
-        !fetchingIdsRef.current.has(f.id)
-    );
-
-    if (imageFilesToLoad.length === 0) return;
-
-    let cancelled = false;
-    for (const file of imageFilesToLoad) {
+    const access = { workerUrl, token: auth.accessToken, projectId };
+    for (const file of files) {
+      if (
+        (file.category !== 'مراجع صور' && file.category !== 'فيديو') ||
+        !file.assetId ||
+        fetchingIdsRef.current.has(file.id)
+      ) {
+        continue;
+      }
       fetchingIdsRef.current.add(file.id);
-      fetchProjectAssetBlob(workerUrl, token, projectId, file.assetId!)
-        .then((blob) => {
-          if (cancelled) return;
-          const url = URL.createObjectURL(blob);
-          setPreviewUrls((prev) => ({ ...prev, [file.id]: url }));
-        })
-        .catch(() => {
-          fetchingIdsRef.current.delete(file.id);
-        });
+      resolveImage(`asset:${file.assetId}`, access)
+        .then((url) => setPreviewUrls((prev) => ({ ...prev, [file.id]: url })))
+        .catch(() => fetchingIdsRef.current.delete(file.id));
     }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [visible, auth?.accessToken, workerUrl, projectId]);
+  }, [files, auth?.accessToken, workerUrl, projectId]);
 
   const ensureBlobUrl = async (file: ProjectFile): Promise<string | null> => {
     if (previewUrls[file.id]) return previewUrls[file.id];
@@ -223,7 +202,18 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
         setPreviewUrls((prev) => ({ ...prev, ...newPreviews }));
       }
       if (added.length > 0) {
-        onChange([...added, ...files]);
+        const fresh: ProjectFile[] = [];
+        const replaced = new Map<string, ProjectFile>();
+        for (const file of added) {
+          const local = files.find((f) => !f.assetId && f.name === file.name && !replaced.has(f.id));
+          if (local && file.assetId) {
+            replaced.set(local.id, { ...file, id: local.id, sceneId: local.sceneId, addedAt: local.addedAt });
+            if (newPreviews[file.id]) setPreviewUrls((prev) => ({ ...prev, [local.id]: newPreviews[file.id] }));
+          } else {
+            fresh.push(file);
+          }
+        }
+        onChange([...fresh, ...files.map((f) => replaced.get(f.id) ?? f)]);
       }
     } finally {
       setUploading(false);
@@ -261,7 +251,6 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
       setLightbox(null);
     }
     if (previewUrls[file.id]) {
-      URL.revokeObjectURL(previewUrls[file.id]);
       setPreviewUrls((prev) => {
         const copy = { ...prev };
         delete copy[file.id];
@@ -276,6 +265,22 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {files.some((f) => !f.assetId) && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-600 dark:text-amber-300">
+          {t(
+            'ملفات غير مرفوعة للسحابة (بدون معاينة). اضغط رفع واخترها مرة تانية وهتتحدث في مكانها:',
+            'Files not uploaded to the cloud (no preview). Upload them again and they will be updated in place:'
+          )}
+          {files
+            .filter((f) => !f.assetId)
+            .map((f) => (
+              <div key={f.id} dir="ltr" className="text-xs font-mono truncate">
+                {f.localPath ?? f.name}
+              </div>
+            ))}
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -409,6 +414,7 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                       src={thumbUrl}
                       muted
                       preload="metadata"
+                      onLoadedMetadata={(e) => (e.currentTarget.currentTime = 0.5)}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -536,7 +542,8 @@ export const FilesSection: React.FC<FilesSectionProps> = ({
                       {isImage && thumbUrl ? (
                         <img src={thumbUrl} alt={file.name} className="w-full h-full object-cover" />
                       ) : isVideo && thumbUrl ? (
-                        <video src={thumbUrl} muted preload="metadata" className="w-full h-full object-cover" />
+                        <video src={thumbUrl} muted preload="metadata"
+                      onLoadedMetadata={(e) => (e.currentTarget.currentTime = 0.5)} className="w-full h-full object-cover" />
                       ) : (
                         categoryIcon(file.category, 'w-6 h-6')
                       )}

@@ -1,4 +1,4 @@
-import { ActivityChange, diffProjects, MergeConflict, mergeProjects } from '../../../src/lib/merge';
+import { ActivityChange, diffProjects, MergeConflict, mergeProjects, sameValue } from '../../../src/lib/merge';
 import { enforcePermissions } from '../../../src/lib/permissions';
 import { Env } from '../env';
 
@@ -145,6 +145,63 @@ const ROLE_BY_LABEL: Record<string, string> = {
   'مشاهد': 'viewer',
 };
 
+const LABEL_BY_ROLE = Object.fromEntries(Object.entries(ROLE_BY_LABEL).map(([label, role]) => [role, label]));
+
+// The team list always mirrors who really has access: members plus pending invitations.
+// Stored entries only contribute display extras (id, color, invite link).
+export async function withTeam(env: Env, projectId: string, data: Obj): Promise<Obj> {
+  type Row = { id: string; name: string; email: string; role: string };
+  const members = await env.DB.prepare(
+    `SELECT u.id, u.name, u.email, m.role FROM project_members m JOIN users u ON u.id = m.user_id
+     WHERE m.project_id = ? AND m.user_id != (SELECT owner_id FROM projects WHERE id = ?)
+     ORDER BY m.added_at`
+  )
+    .bind(projectId, projectId)
+    .all<Row>();
+  const invites = await env.DB.prepare(
+    'SELECT id, name, email, role FROM invitations WHERE project_id = ? AND accepted_at IS NULL AND expires_at > ? ORDER BY created_at DESC'
+  )
+    .bind(projectId, new Date().toISOString())
+    .all<Row>();
+
+  const stored = (data.team as Obj[]) ?? [];
+  const key = (email: unknown) => String(email ?? '').trim().toLowerCase();
+  const entries = new Map<string, Obj>();
+  const add = (row: Row, status: string) => {
+    const email = key(row.email);
+    if (entries.has(email)) return;
+    const old = stored.find((m) => key(m.email) === email);
+    const { inviteUrl, ...extras } = old ?? {};
+    entries.set(email, {
+      color: '#38bdf8',
+      permissions: '',
+      ...extras,
+      ...(status === 'مدعو' && inviteUrl ? { inviteUrl } : {}),
+      id: old?.id ?? `tm-${row.id}`,
+      name: row.name,
+      email: old?.email ?? email,
+      role: LABEL_BY_ROLE[row.role] ?? 'مشاهد',
+      status,
+    });
+  };
+  (members.results ?? []).forEach((m) => add(m, 'نشط'));
+  (invites.results ?? []).forEach((m) => add(m, 'مدعو'));
+
+  const order = stored.map((m) => key(m.email)).filter((e) => entries.has(e));
+  const team = [...new Set([...order, ...entries.keys()])].map((e) => entries.get(e)!);
+  return { ...data, team };
+}
+
+// The app adds its own entry right after creating an invitation; keep one per email
+function uniqueTeam(team: Obj[]): Obj[] {
+  const byEmail = new Map<string, Obj>();
+  for (const m of team) {
+    const email = String(m.email ?? m.id).trim().toLowerCase();
+    if (!byEmail.has(email) || m.inviteUrl) byEmail.set(email, m);
+  }
+  return [...byEmail.values()];
+}
+
 // Role changes and removals in the team list must change real access, not just the label
 async function syncMembers(env: Env, projectId: string, before: Obj, after: Obj) {
   const byEmail = (data: Obj) =>
@@ -199,15 +256,17 @@ export async function saveExistingProject(
     if (!row) return null;
 
     const stored = JSON.parse(row.data_json) as Obj;
-    const theirs = (await extractImages(projectId, stored, images)) as Obj;
+    const theirs = await withTeam(env, projectId, (await extractImages(projectId, stored, images)) as Obj);
     const merged = mergeProjects(old, mine, theirs);
     const data = merged.data;
+    if (Array.isArray(data.team)) data.team = uniqueTeam(data.team as Obj[]);
     const rejected = enforcePermissions(role, theirs, data);
     const conflicts = merged.conflicts.filter((c) => !rejected.includes(c.path.split('.')[1]));
     const changes = diffProjects(theirs, data);
     const json = JSON.stringify(data);
 
-    if (json === row.data_json) {
+    // Removing a member may not change the stored JSON, so compare against the live view
+    if (!/"data:image\//.test(row.data_json) && sameValue(theirs, data)) {
       return { version: row.version, updatedAt: row.updated_at, data, conflicts, changed: false, rejected };
     }
 

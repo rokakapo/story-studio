@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { AppVariables, Env, ProjectRole } from '../env';
 import { verifyJwt, randomToken, sha256Hex } from '../lib/crypto';
 import { requireAuth } from '../middleware/auth';
-import { cleanData, extractImages, recordActivity, saveExistingProject, storeImages } from '../lib/projectStore';
+import { cleanData, extractImages, recordActivity, saveExistingProject, storeImages, withTeam } from '../lib/projectStore';
 
 export const projectRoutes = new Hono<{ Bindings: Env; Variables: AppVariables }>();
 
@@ -99,9 +99,16 @@ projectRoutes.get('/', async (c) => {
       my_role: ProjectRole;
     }>();
 
+  const rows = await Promise.all(
+    (results ?? []).map(async (r) => ({
+      ...r,
+      parsed: await withTeam(c.env, r.id, JSON.parse(r.data_json) as Record<string, unknown>),
+    }))
+  );
+
   return c.json({
-    projects: (results ?? []).map((r) => {
-      const parsedData = JSON.parse(r.data_json) as Record<string, unknown>;
+    projects: rows.map((r) => {
+      const parsedData = r.parsed;
       const canManage = ROLE_MANAGERS.includes(r.my_role);
       if (!canManage && Array.isArray(parsedData.team)) {
         parsedData.team = parsedData.team.map((member) => {
