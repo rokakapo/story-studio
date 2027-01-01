@@ -1,6 +1,7 @@
 import { nativeImage } from 'electron';
 import * as http from 'node:http';
 import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   createFolder,
@@ -260,6 +261,152 @@ async function uploadAsset(
   };
 }
 
+// Tool results that are already MCP content blocks (e.g. images)
+class McpContent {
+  constructor(readonly blocks: JsonObj[]) {}
+}
+
+async function fetchAsset(db: JsonObj, projectId: string, assetId: string): Promise<{ data: Buffer; mime: string }> {
+  const auth = assertAuthenticated(db);
+  const res = await fetch(
+    `${getWorkerUrl(db)}/api/assets/${encodeURIComponent(projectId)}/${encodeURIComponent(assetId)}`,
+    { headers: { Authorization: `Bearer ${auth.accessToken}` } }
+  );
+  if (res.status === 401) {
+    throw new Error('انتهت جلسة الدخول. افتح تطبيق Story Studio لتجديدها ثم أعد المحاولة.');
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as JsonObj;
+    throw new Error(String(body.error ?? `فشل تنزيل الملف (${res.status})`));
+  }
+  return {
+    data: Buffer.from(await res.arrayBuffer()),
+    mime: res.headers.get('content-type') ?? 'application/octet-stream',
+  };
+}
+
+// Never overwrites: an explicit path that exists is an error
+async function saveDownload(data: Buffer, fileName: string, savePath?: string): Promise<string> {
+  if (savePath && !path.isAbsolute(savePath)) throw new Error('savePath لازم يكون مسار كامل (absolute).');
+  const target =
+    savePath ??
+    path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'story-studio-')), path.basename(fileName));
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, data, { flag: 'wx' }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'EEXIST') throw new Error(`الملف موجود بالفعل: ${target}`);
+    throw err;
+  });
+  return target;
+}
+
+// A stored image is either "asset:<id>" (already in R2) or a not-yet-synced data URL
+async function imageResult(
+  db: JsonObj,
+  projectId: string,
+  ref: string,
+  baseName: string,
+  savePath: unknown,
+  info: JsonObj
+): Promise<McpContent> {
+  let image: { data: Buffer; mime: string };
+  if (ref.startsWith('asset:')) {
+    image = await fetchAsset(db, projectId, ref.slice('asset:'.length));
+  } else {
+    const match = /^data:([^;,]+);base64,(.*)$/s.exec(ref);
+    if (!match) throw new Error('صيغة الصورة غير مدعومة.');
+    image = { mime: match[1], data: Buffer.from(match[2], 'base64') };
+  }
+  const ext = image.mime.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+  const savedTo = await saveDownload(
+    image.data,
+    `${baseName}.${ext}`,
+    typeof savePath === 'string' ? savePath : undefined
+  );
+  return new McpContent([
+    { type: 'image', data: image.data.toString('base64'), mimeType: image.mime },
+    {
+      type: 'text',
+      text: JSON.stringify({ ...info, path: savedTo, mimeType: image.mime, sizeBytes: image.data.length }),
+    },
+  ]);
+}
+
+function characterImage(character: JsonObj): { slotId: string; ref: string } | null {
+  const sheet = (character.sheet ?? {}) as JsonObj;
+  for (const slotId of ['fullSheetImage', 'heroImage']) {
+    const ref = sheet[slotId];
+    if (typeof ref === 'string' && ref) return { slotId, ref };
+  }
+  return null;
+}
+
+// Same shape the app's reference picker writes; only things that have an image or a file qualify
+function buildRefs(project: JsonObj, input: unknown): JsonObj[] {
+  if (!Array.isArray(input)) throw new Error('refs لازم تكون قائمة.');
+  const seen = new Set<string>();
+  const out: JsonObj[] = [];
+  for (const raw of input as JsonObj[]) {
+    const kind = String(raw?.kind);
+    const sourceId = String(raw?.sourceId);
+    let slotId: string | undefined;
+    if (kind === 'shot') {
+      const shot = arrayOf(project, 'shots').find((s) => s.id === sourceId);
+      if (!shot?.imageDataUrl) throw new Error(`اللقطة غير موجودة أو ليس لها صورة: ${sourceId}`);
+    } else if (kind === 'character') {
+      const character = arrayOf(project, 'characters').find((c) => c.id === sourceId);
+      const image = character ? characterImage(character) : null;
+      if (!image) throw new Error(`الشخصية غير موجودة أو ليس لها صورة: ${sourceId}`);
+      slotId = image.slotId;
+    } else if (kind === 'file') {
+      const file = arrayOf(project, 'files').find((f) => f.id === sourceId);
+      if (!file?.assetId) throw new Error(`الملف غير موجود أو غير مرفوع: ${sourceId}`);
+    } else {
+      throw new Error(`نوع مرجع غير معروف: ${kind}`);
+    }
+    const key = `${kind}:${sourceId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ id: uid('ref'), kind, sourceId, ...(slotId ? { slotId } : {}) });
+  }
+  return out;
+}
+
+async function buildShot(project: JsonObj, args: JsonObj): Promise<JsonObj> {
+  if (!args.sceneId || !args.title) throw new Error('كل لقطة تحتاج sceneId و title.');
+  const shot: JsonObj = {
+    id: uid('shot'),
+    sceneId: String(args.sceneId),
+    title: String(args.title),
+    shotType: String(args.shotType ?? 'لقطة متوسطة (Medium)'),
+    cameraMovement: String(args.cameraMovement ?? 'ثابتة (Static)'),
+    lens: String(args.lens ?? '35mm'),
+    durationSec: typeof args.durationSec === 'number' ? args.durationSec : 4,
+    description: String(args.description ?? ''),
+    audioNote: String(args.audioNote ?? ''),
+    status: String(args.status ?? 'مسودة'),
+  };
+  if (typeof args.folderId === 'string' && args.folderId) {
+    requireFolder(project, args.folderId);
+    shot.folderId = args.folderId;
+  }
+  if (typeof args.imagePath === 'string') shot.imageDataUrl = await loadShotImage(args.imagePath);
+  return shot;
+}
+
+const REFS_SCHEMA = {
+  type: 'array',
+  description:
+    'Reference images/files of the prompt (replaces the current list). kind "shot" = shotId, "character" = characterId, "file" = fileId.',
+  items: {
+    type: 'object',
+    required: ['kind', 'sourceId'],
+    properties: {
+      kind: { type: 'string', enum: ['shot', 'character', 'file'] },
+      sourceId: { type: 'string' },
+    },
+  },
+};
+
 const TOOL_DEFINITIONS = [
   {
     name: 'get_studio_status',
@@ -517,6 +664,20 @@ const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'get_shot_image',
+    description:
+      'Get the frame image of a storyboard shot: returns the image itself and the local path of a saved copy.',
+    inputSchema: {
+      type: 'object',
+      required: ['shotId'],
+      properties: {
+        projectId: { type: 'string' },
+        shotId: { type: 'string' },
+        savePath: { type: 'string', description: 'Absolute local path. Omitted = a new temp file. Never overwrites.' },
+      },
+    },
+  },
+  {
     name: 'create_shot',
     description: 'Create a new storyboard shot.',
     inputSchema: {
@@ -539,6 +700,76 @@ const TOOL_DEFINITIONS = [
           description: 'Absolute local path of a PNG/JPG to use as the shot frame (compressed automatically).',
         },
       },
+    },
+  },
+  {
+    name: 'create_shots',
+    description:
+      'Create up to 30 shots in one call with a single cloud sync. Top-level sceneId / folderId apply to shots that omit them. All or nothing.',
+    inputSchema: {
+      type: 'object',
+      required: ['shots'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+        folderId: { type: 'string' },
+        shots: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['title'],
+            properties: {
+              sceneId: { type: 'string' },
+              folderId: { type: 'string' },
+              title: { type: 'string' },
+              shotType: { type: 'string' },
+              cameraMovement: { type: 'string' },
+              lens: { type: 'string' },
+              durationSec: { type: 'number' },
+              description: { type: 'string' },
+              audioNote: { type: 'string' },
+              status: { type: 'string', enum: ['مسودة', 'قيد المراجعة', 'معتمد'] },
+              imagePath: { type: 'string', description: 'Absolute local path of a PNG/JPG.' },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'set_character_image',
+    description: 'Set or remove the character sheet image of a character.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+        imagePath: { type: 'string', description: 'Absolute local path of a PNG/JPG (compressed automatically).' },
+        removeImage: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'get_character_image',
+    description: 'Get the character sheet image: returns the image itself and the local path of a saved copy.',
+    inputSchema: {
+      type: 'object',
+      required: ['characterId'],
+      properties: {
+        projectId: { type: 'string' },
+        characterId: { type: 'string' },
+        savePath: { type: 'string', description: 'Absolute local path. Omitted = a new temp file. Never overwrites.' },
+      },
+    },
+  },
+  {
+    name: 'delete_file',
+    description: 'Permanently delete a project file, including its copy in cloud storage. Cannot be undone.',
+    inputSchema: {
+      type: 'object',
+      required: ['fileId'],
+      properties: { projectId: { type: 'string' }, fileId: { type: 'string' } },
     },
   },
   {
@@ -680,6 +911,7 @@ const TOOL_DEFINITIONS = [
         target: { type: 'string' },
         aspectRatio: { type: 'string' },
         shotId: { type: 'string' },
+        refs: REFS_SCHEMA,
       },
     },
   },
@@ -697,6 +929,7 @@ const TOOL_DEFINITIONS = [
         target: { type: 'string' },
         aspectRatio: { type: 'string' },
         shotId: { type: 'string' },
+        refs: REFS_SCHEMA,
       },
     },
   },
@@ -764,6 +997,20 @@ const TOOL_DEFINITIONS = [
         filePath: { type: 'string', description: 'Absolute local path.' },
         category: { type: 'string', enum: ['نصوص', 'مراجع صور', 'صوت وموسيقى', 'مستندات وإنتاج', 'فيديو'] },
         sceneId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'download_file',
+    description:
+      'Download a project file from cloud storage to this computer. Pass fileId or assetId (see list_files).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        fileId: { type: 'string' },
+        assetId: { type: 'string' },
+        savePath: { type: 'string', description: 'Absolute local path. Omitted = a new temp file. Never overwrites.' },
       },
     },
   },
@@ -1052,28 +1299,82 @@ async function executeTool(
       return found.map(publicShot);
     }
 
+    case 'get_shot_image': {
+      const shot = arrayOf(project, 'shots').find((s) => s.id === args.shotId);
+      if (!shot) throw new Error('اللقطة غير موجودة.');
+      const ref = typeof shot.imageDataUrl === 'string' ? shot.imageDataUrl : '';
+      if (!ref) throw new Error('اللقطة ليس لها صورة.');
+      return imageResult(db, String(project.id), ref, String(shot.id), args.savePath, { shotId: shot.id });
+    }
+
+    case 'get_character_image': {
+      const character = arrayOf(project, 'characters').find((c) => c.id === args.characterId);
+      if (!character) throw new Error('الشخصية غير موجودة.');
+      const image = characterImage(character);
+      if (!image) throw new Error('الشخصية ليس لها صورة.');
+      return imageResult(db, String(project.id), image.ref, String(character.id), args.savePath, {
+        characterId: character.id,
+      });
+    }
+
+    case 'set_character_image': {
+      assertCanEdit(project);
+      const list = arrayOf(project, 'characters');
+      const idx = list.findIndex((c) => c.id === args.characterId);
+      if (idx === -1) throw new Error('الشخصية غير موجودة.');
+      const remove = args.removeImage === true;
+      if (!remove && typeof args.imagePath !== 'string') throw new Error('مرر imagePath أو removeImage.');
+      const sheet: JsonObj = {
+        ...((list[idx].sheet as JsonObj) ?? {
+          fullBodyTurnaround: [],
+          headDetails: [],
+          expressions: [],
+          poses: [],
+          detailShots: [],
+          colorPalette: [{ id: 'cp-1', name: 'أساسي', hex: String(list[idx].color ?? '#00BFFF') }],
+          materials: [],
+        }),
+      };
+      if (remove) {
+        delete sheet.fullSheetImage;
+        delete sheet.heroImage;
+      } else {
+        const url = await loadShotImage(String(args.imagePath));
+        sheet.fullSheetImage = url;
+        sheet.heroImage = url;
+      }
+      list[idx] = { ...list[idx], sheet };
+      project.characters = list;
+      const sync = await saveAndSync();
+      return { ok: true, characterId: args.characterId, hasImage: !remove, ...sync };
+    }
+
     case 'create_shot': {
       assertCanEdit(project);
-      const shot: JsonObj = {
-        id: uid('shot'),
-        sceneId: String(args.sceneId),
-        title: String(args.title),
-        shotType: String(args.shotType ?? 'لقطة متوسطة (Medium)'),
-        cameraMovement: String(args.cameraMovement ?? 'ثابتة (Static)'),
-        lens: String(args.lens ?? '35mm'),
-        durationSec: typeof args.durationSec === 'number' ? args.durationSec : 4,
-        description: String(args.description ?? ''),
-        audioNote: String(args.audioNote ?? ''),
-        status: String(args.status ?? 'مسودة'),
-      };
-      if (typeof args.folderId === 'string' && args.folderId) {
-        requireFolder(project, args.folderId);
-        shot.folderId = args.folderId;
-      }
-      if (typeof args.imagePath === 'string') shot.imageDataUrl = await loadShotImage(args.imagePath);
+      const shot = await buildShot(project, args);
       project.shots = [...arrayOf(project, 'shots'), shot];
       const sync = await saveAndSync();
       return { ok: true, shot: publicShot(shot), ...sync };
+    }
+
+    case 'create_shots': {
+      assertCanEdit(project);
+      const input = Array.isArray(args.shots) ? (args.shots as JsonObj[]) : [];
+      if (!input.length || input.length > 30) throw new Error('shots لازم تكون من 1 إلى 30 لقطة.');
+      const scenes = new Set(arrayOf(project, 'scenes').map((s) => s.id));
+      const created: JsonObj[] = [];
+      for (const [i, item] of input.entries()) {
+        const merged = { sceneId: args.sceneId, folderId: args.folderId, ...item };
+        try {
+          if (!scenes.has(merged.sceneId)) throw new Error('المشهد غير موجود.');
+          created.push(await buildShot(project, merged));
+        } catch (err) {
+          throw new Error(`اللقطة رقم ${i + 1}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      project.shots = [...arrayOf(project, 'shots'), ...created];
+      const sync = await saveAndSync();
+      return { ok: true, shots: created.map(publicShot), ...sync };
     }
 
     case 'update_shot': {
@@ -1180,7 +1481,7 @@ async function executeTool(
         target: String(args.target ?? ''),
         aspectRatio: String(args.aspectRatio ?? idea.aspectRatio ?? '16:9'),
         ...(typeof args.shotId === 'string' ? { shotId: args.shotId } : {}),
-        refs: [],
+        refs: args.refs === undefined ? [] : buildRefs(project, args.refs),
         updatedAt: new Date().toISOString(),
       };
       project.prompts = [...arrayOf(project, 'prompts'), prompt];
@@ -1196,6 +1497,7 @@ async function executeTool(
       for (const k of ['title', 'text', 'target', 'aspectRatio', 'shotId']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
+      if (args.refs !== undefined) next.refs = buildRefs(project, args.refs);
       list[idx] = next;
       project.prompts = list;
       return { ok: true, prompt: next, ...(await saveAndSync()) };
@@ -1266,6 +1568,21 @@ async function executeTool(
     case 'list_files':
       return arrayOf(project, 'files');
 
+    case 'download_file': {
+      const file = arrayOf(project, 'files').find(
+        (f) => (args.fileId && f.id === args.fileId) || (args.assetId && f.assetId === args.assetId)
+      );
+      if (!file) throw new Error('الملف غير موجود. مرر fileId أو assetId من list_files.');
+      if (typeof file.assetId !== 'string') throw new Error('الملف غير مرفوع على التخزين السحابي.');
+      const { data, mime } = await fetchAsset(db, String(project.id), file.assetId);
+      const savedTo = await saveDownload(
+        data,
+        String(file.name),
+        typeof args.savePath === 'string' ? args.savePath : undefined
+      );
+      return { ok: true, path: savedTo, mimeType: mime, sizeBytes: data.length };
+    }
+
     case 'upload_file': {
       assertCanEdit(project);
       const sceneId = typeof args.sceneId === 'string' ? args.sceneId : undefined;
@@ -1284,6 +1601,27 @@ async function executeTool(
       project.files = [file, ...arrayOf(project, 'files')];
       const sync = await saveAndSync();
       return { ok: true, file, ...sync };
+    }
+
+    case 'delete_file': {
+      assertCanEdit(project);
+      const file = arrayOf(project, 'files').find((f) => f.id === args.fileId);
+      if (!file) throw new Error('الملف غير موجود.');
+      // Cloud copy first: if the server refuses (role, session) the record stays
+      if (typeof file.assetId === 'string') {
+        const auth = assertAuthenticated(db);
+        const res = await fetch(
+          `${getWorkerUrl(db)}/api/assets/${encodeURIComponent(String(project.id))}/${encodeURIComponent(file.assetId)}`,
+          { method: 'DELETE', headers: { Authorization: `Bearer ${auth.accessToken}` } }
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as JsonObj;
+          throw new Error(String(body.error ?? `فشل مسح الملف (${res.status})`));
+        }
+      }
+      project.files = arrayOf(project, 'files').filter((f) => f.id !== file.id);
+      const sync = await saveAndSync();
+      return { ok: true, deletedId: file.id, ...sync };
     }
 
     case 'link_file_to_scene': {
@@ -1428,6 +1766,10 @@ export function startMcpHttpServer(opts: McpServerOptions): {
           const toolArgs = (params.arguments as JsonObj) ?? {};
           try {
             const output = await runTool(toolName, toolArgs, opts);
+            if (output instanceof McpContent) {
+              reply({ content: output.blocks });
+              return;
+            }
             reply({
               content: [
                 {
