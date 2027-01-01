@@ -6,10 +6,15 @@ import * as path from 'node:path';
 import {
   createFolder,
   deleteFolder,
+  deleteShot,
+  folderPath,
+  itemLocation,
   listFolders,
   moveToFolder,
-  deleteShot,
+  removeItemEverywhere,
   requireFolder,
+  sceneFolderOf,
+  shotFolderOf,
   shotsInFolder,
   updateFolder,
 } from './mcpFolders';
@@ -211,6 +216,125 @@ function publicShot(shot: JsonObj): JsonObj {
   return { ...rest, hasImage: Boolean(imageDataUrl) };
 }
 
+function publicCharacter(character: JsonObj): JsonObj {
+  const hasImage = Boolean(characterImage(character));
+  if (!character.sheet || typeof character.sheet !== 'object') {
+    return { ...character, hasImage };
+  }
+  const sheet = { ...(character.sheet as JsonObj) };
+  for (const key of ['fullSheetImage', 'heroImage']) {
+    if (typeof sheet[key] === 'string' && String(sheet[key]).startsWith('data:')) {
+      delete sheet[key];
+    }
+  }
+  return { ...character, sheet, hasImage };
+}
+
+function assertSceneExists(project: JsonObj, sceneId: string) {
+  if (!arrayOf(project, 'scenes').some((s) => s.id === sceneId)) {
+    throw new Error('المشهد غير موجود.');
+  }
+}
+
+function folderPathString(project: JsonObj, folderId: string): string {
+  if (!folderId) return '';
+  return folderPath(arrayOf(project, 'shotFolders') as Array<{ id: string; name: string; parentId?: string }>, folderId).join(' / ');
+}
+
+function categorizeFiles(files: JsonObj[]) {
+  const images: JsonObj[] = [];
+  const videos: JsonObj[] = [];
+  const audio: JsonObj[] = [];
+  const other: JsonObj[] = [];
+  for (const f of files) {
+    if (f.category === 'مراجع صور') images.push(f);
+    else if (f.category === 'فيديو') videos.push(f);
+    else if (f.category === 'صوت وموسيقى') audio.push(f);
+    else other.push(f);
+  }
+  return { images, videos, audio, other };
+}
+
+function resolvePromptRefs(project: JsonObj, refs: unknown): JsonObj[] {
+  if (!Array.isArray(refs)) return [];
+  const shots = arrayOf(project, 'shots');
+  const characters = arrayOf(project, 'characters');
+  const files = arrayOf(project, 'files');
+  return (refs as JsonObj[]).map((ref) => {
+    const kind = String(ref.kind ?? '');
+    const sourceId = String(ref.sourceId ?? '');
+    if (kind === 'shot') {
+      const s = shots.find((x) => x.id === sourceId);
+      return { ...ref, name: s ? String(s.title) : undefined, exists: Boolean(s), hasImage: Boolean(s?.imageDataUrl) };
+    }
+    if (kind === 'character') {
+      const c = characters.find((x) => x.id === sourceId);
+      return { ...ref, name: c ? String(c.name) : undefined, exists: Boolean(c), hasImage: Boolean(c && characterImage(c)) };
+    }
+    if (kind === 'file') {
+      const f = files.find((x) => x.id === sourceId);
+      return { ...ref, name: f ? String(f.name) : undefined, category: f?.category, exists: Boolean(f) };
+    }
+    return ref;
+  });
+}
+
+function enrichPrompt(project: JsonObj, prompt: JsonObj): JsonObj {
+  return {
+    ...prompt,
+    location: itemLocation(project, ['prompt'], String(prompt.id)),
+    refs: resolvePromptRefs(project, prompt.refs),
+  };
+}
+
+function enrichFile(project: JsonObj, file: JsonObj): JsonObj {
+  return {
+    ...file,
+    location: itemLocation(project, ['audio', 'file'], String(file.id)),
+  };
+}
+
+function promptsForShot(project: JsonObj, shot: JsonObj): JsonObj[] {
+  const shotId = String(shot.id);
+  const itemIds = new Set(
+    (Array.isArray(shot.items) ? (shot.items as JsonObj[]) : [])
+      .filter((i) => i.kind === 'prompt')
+      .map((i) => String(i.refId))
+  );
+  return arrayOf(project, 'prompts')
+    .filter((p) => p.shotId === shotId || itemIds.has(String(p.id)))
+    .map((p) => enrichPrompt(project, p));
+}
+
+function filesForShot(project: JsonObj, shot: JsonObj): JsonObj[] {
+  const itemIds = new Set(
+    (Array.isArray(shot.items) ? (shot.items as JsonObj[]) : [])
+      .filter((i) => i.kind === 'file' || i.kind === 'audio')
+      .map((i) => String(i.refId))
+  );
+  return arrayOf(project, 'files')
+    .filter((f) => itemIds.has(String(f.id)))
+    .map((f) => enrichFile(project, f));
+}
+
+function enrichShot(project: JsonObj, shot: JsonObj, includeLinked = false): JsonObj {
+  const effectiveFolderId = shotFolderOf(project, shot);
+  const prompts = promptsForShot(project, shot);
+  const files = filesForShot(project, shot);
+  const base: JsonObj = {
+    ...publicShot(shot),
+    effectiveFolderId: effectiveFolderId || null,
+    folderPath: folderPathString(project, effectiveFolderId),
+    promptCount: prompts.length,
+    itemCount: Array.isArray(shot.items) ? shot.items.length : 0,
+  };
+  if (includeLinked) {
+    base.prompts = prompts;
+    base.files = categorizeFiles(files);
+  }
+  return base;
+}
+
 async function uploadAsset(
   db: JsonObj,
   projectId: string,
@@ -374,6 +498,7 @@ function buildRefs(project: JsonObj, input: unknown): JsonObj[] {
 
 async function buildShot(project: JsonObj, args: JsonObj): Promise<JsonObj> {
   if (!args.sceneId || !args.title) throw new Error('كل لقطة تحتاج sceneId و title.');
+  assertSceneExists(project, String(args.sceneId));
   const shot: JsonObj = {
     id: uid('shot'),
     sceneId: String(args.sceneId),
@@ -577,10 +702,36 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'list_scenes',
-    description: 'List all scenes in order.',
+    description: 'List all scenes in order with folder paths and shot/character counts.',
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
+    },
+  },
+  {
+    name: 'get_scene',
+    description:
+      'Get the full interconnected context of a scene in one call: project info, folder path, scene details, characters, ordered shots with their prompts and categorized files (images/videos/audio/other), folder contents, and scene-linked files.',
+    inputSchema: {
+      type: 'object',
+      required: ['sceneId'],
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'get_shot',
+    description:
+      'Get the full interconnected context of a shot in one call: project info, scene summary, folder path, shot details, characters from its scene, linked prompts (with resolved refs), and categorized files (images/videos/audio/other).',
+    inputSchema: {
+      type: 'object',
+      required: ['shotId'],
+      properties: {
+        projectId: { type: 'string' },
+        shotId: { type: 'string' },
+      },
     },
   },
   {
@@ -897,8 +1048,17 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'list_prompts',
-    description: 'List the AI generation prompts of a project.',
-    inputSchema: { type: 'object', properties: { projectId: { type: 'string' } } },
+    description:
+      'List the AI generation prompts of a project with folder/shot locations and resolved refs. Optionally filter by sceneId, shotId, or folderId.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+        shotId: { type: 'string' },
+        folderId: { type: 'string' },
+      },
+    },
   },
   {
     name: 'create_prompt',
@@ -981,10 +1141,15 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: 'list_files',
-    description: 'List project files and linked scenes.',
+    description:
+      'List project files with linked scenes and folder/shot locations. Optionally filter by sceneId or category.',
     inputSchema: {
       type: 'object',
-      properties: { projectId: { type: 'string' } },
+      properties: {
+        projectId: { type: 'string' },
+        sceneId: { type: 'string' },
+        category: { type: 'string', enum: ['نصوص', 'مراجع صور', 'صوت وموسيقى', 'مستندات وإنتاج', 'فيديو'] },
+      },
     },
   },
   {
@@ -1122,7 +1287,11 @@ async function executeTool(
 
   switch (name) {
     case 'get_project':
-      return { ...project, shots: arrayOf(project, 'shots').map(publicShot) };
+      return {
+        ...project,
+        characters: arrayOf(project, 'characters').map(publicCharacter),
+        shots: arrayOf(project, 'shots').map((s) => enrichShot(project, s)),
+      };
 
     case 'update_project':
       assertCanEdit(project);
@@ -1202,9 +1371,20 @@ async function executeTool(
 
     case 'delete_character': {
       assertCanEdit(project);
-      project.characters = arrayOf(project, 'characters').filter((c) => c.id !== args.characterId);
+      const charId = String(args.characterId);
+      project.characters = arrayOf(project, 'characters').filter((c) => c.id !== charId);
+      project.scenes = arrayOf(project, 'scenes').map((s) =>
+        Array.isArray(s.characterIds)
+          ? { ...s, characterIds: (s.characterIds as string[]).filter((id) => id !== charId) }
+          : s
+      );
+      project.prompts = arrayOf(project, 'prompts').map((p) =>
+        Array.isArray(p.refs)
+          ? { ...p, refs: (p.refs as JsonObj[]).filter((r) => !(r.kind === 'character' && r.sourceId === charId)) }
+          : p
+      );
       await saveAndSync();
-      return { ok: true, deletedId: args.characterId };
+      return { ok: true, deletedId: charId };
     }
 
     case 'get_character_sheet': {
@@ -1224,8 +1404,126 @@ async function executeTool(
       return { ok: true, characterId: args.characterId };
     }
 
-    case 'list_scenes':
-      return arrayOf(project, 'scenes');
+    case 'list_scenes': {
+      const shots = arrayOf(project, 'shots');
+      const scenes = arrayOf(project, 'scenes');
+      return scenes.map((s, idx) => {
+        const folderId = sceneFolderOf(project, String(s.id));
+        return {
+          ...s,
+          order: idx + 1,
+          folderId: folderId || null,
+          folderPath: folderPathString(project, folderId),
+          shotCount: shots.filter((sh) => sh.sceneId === s.id).length,
+          characterCount: Array.isArray(s.characterIds) ? s.characterIds.length : 0,
+        };
+      });
+    }
+
+    case 'get_scene': {
+      const scenes = arrayOf(project, 'scenes');
+      const idx = scenes.findIndex((s) => s.id === args.sceneId);
+      if (idx === -1) throw new Error('المشهد غير موجود.');
+      const scene = scenes[idx];
+      const sceneId = String(scene.id);
+      const idea = (project.idea as JsonObj) ?? {};
+      const folderId = sceneFolderOf(project, sceneId);
+      const folder = folderId ? arrayOf(project, 'shotFolders').find((f) => f.id === folderId) : undefined;
+      const folderItems = Array.isArray(folder?.items) ? (folder.items as JsonObj[]) : [];
+      const folderPromptIds = new Set(folderItems.filter((i) => i.kind === 'prompt').map((i) => String(i.refId)));
+      const folderFileIds = new Set(
+        folderItems.filter((i) => i.kind === 'file' || i.kind === 'audio').map((i) => String(i.refId))
+      );
+      const charIds = new Set(Array.isArray(scene.characterIds) ? (scene.characterIds as string[]) : []);
+      const characters = arrayOf(project, 'characters')
+        .filter((c) => charIds.has(String(c.id)))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          role: c.role,
+          color: c.color,
+          hasImage: Boolean(characterImage(c)),
+        }));
+      const shots = arrayOf(project, 'shots')
+        .filter((sh) => sh.sceneId === sceneId)
+        .map((sh) => enrichShot(project, sh, true));
+      const allFiles = arrayOf(project, 'files');
+      const linkedFiles = categorizeFiles(
+        allFiles.filter((f) => f.sceneId === sceneId).map((f) => enrichFile(project, f))
+      );
+      const folderContents = {
+        prompts: arrayOf(project, 'prompts')
+          .filter((p) => folderPromptIds.has(String(p.id)))
+          .map((p) => enrichPrompt(project, p)),
+        files: categorizeFiles(
+          allFiles.filter((f) => folderFileIds.has(String(f.id))).map((f) => enrichFile(project, f))
+        ),
+      };
+      return {
+        project: {
+          id: project.id,
+          title: project.title,
+          projectType: project.projectType ?? 'film',
+          aspectRatio: idea.aspectRatio ?? '16:9',
+        },
+        order: { index: idx + 1, total: scenes.length },
+        folder: { id: folderId || null, path: folderPathString(project, folderId) },
+        scene,
+        characters,
+        shots,
+        folderContents,
+        linkedFiles,
+      };
+    }
+
+    case 'get_shot': {
+      const shots = arrayOf(project, 'shots');
+      const shotIdx = shots.findIndex((s) => s.id === args.shotId);
+      if (shotIdx === -1) throw new Error('اللقطة غير موجودة.');
+      const shot = shots[shotIdx];
+      const idea = (project.idea as JsonObj) ?? {};
+      const scenes = arrayOf(project, 'scenes');
+      const scIdx = scenes.findIndex((s) => s.id === shot.sceneId);
+      const sc = scIdx === -1 ? null : scenes[scIdx];
+      const charIds = new Set(sc && Array.isArray(sc.characterIds) ? (sc.characterIds as string[]) : []);
+      const characters = arrayOf(project, 'characters')
+        .filter((c) => charIds.has(String(c.id)))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          role: c.role,
+          color: c.color,
+          hasImage: Boolean(characterImage(c)),
+        }));
+      const effectiveFolderId = shotFolderOf(project, shot);
+      const prompts = promptsForShot(project, shot);
+      const files = categorizeFiles(filesForShot(project, shot));
+      return {
+        project: {
+          id: project.id,
+          title: project.title,
+          projectType: project.projectType ?? 'film',
+          aspectRatio: idea.aspectRatio ?? '16:9',
+        },
+        order: { index: shotIdx + 1, total: shots.length },
+        folder: { id: effectiveFolderId || null, path: folderPathString(project, effectiveFolderId) },
+        scene: sc
+          ? {
+              id: sc.id,
+              title: sc.title,
+              order: { index: scIdx + 1, total: scenes.length },
+              setting: sc.setting,
+              timeOfDay: sc.timeOfDay,
+              location: sc.location,
+              lighting: sc.lighting,
+            }
+          : null,
+        shot: publicShot(shot),
+        characters,
+        prompts,
+        files,
+      };
+    }
 
     case 'create_scene': {
       assertCanEdit(project);
@@ -1286,9 +1584,16 @@ async function executeTool(
 
     case 'delete_scene': {
       assertCanEdit(project);
-      project.scenes = arrayOf(project, 'scenes').filter((s) => s.id !== args.sceneId);
+      const sceneId = String(args.sceneId);
+      project.scenes = arrayOf(project, 'scenes').filter((s) => s.id !== sceneId);
+      removeItemEverywhere(project, ['scene'], sceneId);
+      project.files = arrayOf(project, 'files').map((f) => {
+        if (f.sceneId !== sceneId) return f;
+        const { sceneId: _removed, ...rest } = f;
+        return rest;
+      });
       await saveAndSync();
-      return { ok: true, deletedId: args.sceneId };
+      return { ok: true, deletedId: sceneId };
     }
 
     case 'list_shots': {
@@ -1298,7 +1603,7 @@ async function executeTool(
         typeof args.folderId === 'string' && args.folderId
           ? shotsInFolder(project, byScene, args.folderId)
           : byScene;
-      return found.map(publicShot);
+      return found.map((s) => enrichShot(project, s));
     }
 
     case 'get_shot_image': {
@@ -1388,6 +1693,9 @@ async function executeTool(
       for (const k of ['sceneId', 'title', 'shotType', 'cameraMovement', 'lens', 'durationSec', 'description', 'audioNote', 'status']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
+      if (typeof args.sceneId === 'string' && args.sceneId) {
+        assertSceneExists(project, args.sceneId);
+      }
       if (typeof args.folderId === 'string') {
         if (args.folderId) {
           requireFolder(project, args.folderId);
@@ -1474,24 +1782,64 @@ async function executeTool(
       return { ok: true, item, folderId: target, ...(await saveAndSync()) };
     }
 
-    case 'list_prompts':
-      return arrayOf(project, 'prompts');
+    case 'list_prompts': {
+      const shots = arrayOf(project, 'shots');
+      const shotIdFilter = typeof args.shotId === 'string' && args.shotId ? args.shotId : undefined;
+      const sceneIdFilter = typeof args.sceneId === 'string' && args.sceneId ? args.sceneId : undefined;
+      const folderIdFilter = typeof args.folderId === 'string' && args.folderId ? args.folderId : undefined;
+      const sceneShotIds = sceneIdFilter
+        ? new Set(shots.filter((s) => s.sceneId === sceneIdFilter).map((s) => String(s.id)))
+        : null;
+      const sceneFolderId = sceneIdFilter ? sceneFolderOf(project, sceneIdFilter) : '';
+      let prompts = arrayOf(project, 'prompts').map((p) => enrichPrompt(project, p));
+      if (shotIdFilter) {
+        const shot = shots.find((s) => s.id === shotIdFilter);
+        const itemIds = new Set(
+          (Array.isArray(shot?.items) ? (shot.items as JsonObj[]) : [])
+            .filter((i) => i.kind === 'prompt')
+            .map((i) => String(i.refId))
+        );
+        prompts = prompts.filter((p) => p.shotId === shotIdFilter || itemIds.has(String(p.id)));
+      }
+      if (sceneIdFilter && sceneShotIds) {
+        prompts = prompts.filter((p) => {
+          const loc = p.location as { folderId?: string; shotId?: string } | null;
+          return (
+            (typeof p.shotId === 'string' && sceneShotIds.has(p.shotId)) ||
+            (loc?.shotId && sceneShotIds.has(loc.shotId)) ||
+            (sceneFolderId && loc?.folderId === sceneFolderId)
+          );
+        });
+      }
+      if (folderIdFilter) {
+        prompts = prompts.filter((p) => {
+          const loc = p.location as { folderId?: string } | null;
+          return loc?.folderId === folderIdFilter;
+        });
+      }
+      return prompts;
+    }
 
     case 'create_prompt': {
       assertCanEdit(project);
       const idea = (project.idea as JsonObj) ?? {};
+      const shotId = typeof args.shotId === 'string' && args.shotId ? args.shotId : undefined;
+      if (shotId && !arrayOf(project, 'shots').some((s) => s.id === shotId)) {
+        throw new Error('اللقطة غير موجودة.');
+      }
       const prompt: JsonObj = {
         id: uid('prompt'),
         title: String(args.title),
         text: String(args.text ?? ''),
         target: String(args.target ?? ''),
         aspectRatio: String(args.aspectRatio ?? idea.aspectRatio ?? '16:9'),
-        ...(typeof args.shotId === 'string' ? { shotId: args.shotId } : {}),
+        ...(shotId ? { shotId } : {}),
         refs: args.refs === undefined ? [] : buildRefs(project, args.refs),
         updatedAt: new Date().toISOString(),
       };
       project.prompts = [...arrayOf(project, 'prompts'), prompt];
-      return { ok: true, prompt, ...(await saveAndSync()) };
+      if (shotId) moveToFolder(project, 'prompt', String(prompt.id), shotId);
+      return { ok: true, prompt: enrichPrompt(project, prompt), ...(await saveAndSync()) };
     }
 
     case 'update_prompt': {
@@ -1500,19 +1848,35 @@ async function executeTool(
       const idx = list.findIndex((p) => p.id === args.promptId);
       if (idx === -1) throw new Error('البرومبت غير موجود.');
       const next: JsonObj = { ...list[idx], updatedAt: new Date().toISOString() };
-      for (const k of ['title', 'text', 'target', 'aspectRatio', 'shotId']) {
+      for (const k of ['title', 'text', 'target', 'aspectRatio']) {
         if (args[k] !== undefined) next[k] = args[k];
       }
       if (args.refs !== undefined) next.refs = buildRefs(project, args.refs);
       list[idx] = next;
       project.prompts = list;
-      return { ok: true, prompt: next, ...(await saveAndSync()) };
+      if (typeof args.shotId === 'string') {
+        if (args.shotId) {
+          if (!arrayOf(project, 'shots').some((s) => s.id === args.shotId)) {
+            throw new Error('اللقطة غير موجودة.');
+          }
+          next.shotId = args.shotId;
+          moveToFolder(project, 'prompt', String(next.id), args.shotId);
+        } else {
+          delete next.shotId;
+          const loc = itemLocation(project, ['prompt'], String(next.id));
+          if (loc?.shotId) moveToFolder(project, 'prompt', String(next.id), null);
+        }
+      }
+      const saved = arrayOf(project, 'prompts').find((p) => p.id === next.id) ?? next;
+      return { ok: true, prompt: enrichPrompt(project, saved), ...(await saveAndSync()) };
     }
 
     case 'delete_prompt': {
       assertCanEdit(project);
-      project.prompts = arrayOf(project, 'prompts').filter((p) => p.id !== args.promptId);
-      return { ok: true, deletedId: args.promptId, ...(await saveAndSync()) };
+      const promptId = String(args.promptId);
+      project.prompts = arrayOf(project, 'prompts').filter((p) => p.id !== promptId);
+      removeItemEverywhere(project, ['prompt'], promptId);
+      return { ok: true, deletedId: promptId, ...(await saveAndSync()) };
     }
 
     case 'list_team': {
@@ -1571,8 +1935,16 @@ async function executeTool(
       return { ok: true, member: list[idx] };
     }
 
-    case 'list_files':
-      return arrayOf(project, 'files');
+    case 'list_files': {
+      let files = arrayOf(project, 'files');
+      if (typeof args.sceneId === 'string' && args.sceneId) {
+        files = files.filter((f) => f.sceneId === args.sceneId);
+      }
+      if (typeof args.category === 'string' && args.category) {
+        files = files.filter((f) => f.category === args.category);
+      }
+      return files.map((f) => enrichFile(project, f));
+    }
 
     case 'download_file': {
       const file = arrayOf(project, 'files').find(
@@ -1626,12 +1998,19 @@ async function executeTool(
         }
       }
       project.files = arrayOf(project, 'files').filter((f) => f.id !== file.id);
+      removeItemEverywhere(project, ['audio', 'file'], String(file.id));
+      project.prompts = arrayOf(project, 'prompts').map((p) =>
+        Array.isArray(p.refs)
+          ? { ...p, refs: (p.refs as JsonObj[]).filter((r) => !(r.kind === 'file' && r.sourceId === file.id)) }
+          : p
+      );
       const sync = await saveAndSync();
       return { ok: true, deletedId: file.id, ...sync };
     }
 
     case 'link_file_to_scene': {
       assertCanEdit(project);
+      assertSceneExists(project, String(args.sceneId));
       const list = arrayOf(project, 'files');
       const idx = list.findIndex((f) => f.id === args.fileId);
       if (idx === -1) throw new Error('الملف غير موجود.');

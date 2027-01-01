@@ -29,7 +29,7 @@ function subtreeIds(folders: Folder[], id: string): Set<string> {
   return ids;
 }
 
-function folderPath(folders: Folder[], id: string): string[] {
+export function folderPath(folders: Folder[], id: string): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
   let folder = folders.find((f) => f.id === id);
@@ -42,12 +42,72 @@ function folderPath(folders: Folder[], id: string): string[] {
   return names;
 }
 
+export function sceneFolderOf(project: Obj, sceneId: string): string {
+  const folders = foldersOf(project);
+  return folders.find((f) => f.items?.some((i) => i.kind === 'scene' && i.refId === sceneId))?.id ?? '';
+}
+
+export function itemLocation(
+  project: Obj,
+  kinds: string[],
+  refId: string
+): { folderId?: string; folderPath?: string; shotId?: string; inRoot?: boolean } | null {
+  const kindSet = new Set(kinds);
+  const match = (i: Item) => kindSet.has(i.kind) && i.refId === refId;
+  const folders = foldersOf(project);
+  for (const f of folders) {
+    if (f.items?.some(match)) {
+      return { folderId: f.id, folderPath: folderPath(folders, f.id).join(' / ') };
+    }
+  }
+  for (const s of list(project, 'shots')) {
+    const items = (s.items as Item[] | undefined) ?? [];
+    if (items.some(match)) {
+      const fId = shotFolderOf(project, s);
+      return {
+        shotId: String(s.id),
+        ...(fId ? { folderId: fId, folderPath: folderPath(folders, fId).join(' / ') } : {}),
+      };
+    }
+  }
+  if (list<Item>(project, 'rootItems').some(match)) {
+    return { inRoot: true, folderPath: '' };
+  }
+  return null;
+}
+
+export function removeItemEverywhere(project: Obj, kinds: string[], refId: string) {
+  const kindSet = new Set(kinds);
+  const drop = (items: Item[]) => items.filter((i) => !(kindSet.has(i.kind) && i.refId === refId));
+  const folders = foldersOf(project);
+  const rootItems = list<Item>(project, 'rootItems');
+  project.shotFolders = folders.map((original) => {
+    const parent = original.parentId ? folders.find((p) => p.id === original.parentId) : undefined;
+    const siblings = parent ? parent.items ?? [] : rootItems;
+    const removedBefore =
+      original.at !== undefined
+        ? siblings.slice(0, original.at).filter((i) => kindSet.has(i.kind) && i.refId === refId).length
+        : 0;
+    const f =
+      original.at !== undefined && removedBefore > 0
+        ? { ...original, at: Math.max(0, original.at - removedBefore) }
+        : original;
+    const items = drop(f.items ?? []);
+    return items.length === (f.items ?? []).length ? f : { ...f, items };
+  });
+  project.rootItems = drop(rootItems);
+  project.shots = list(project, 'shots').map((s) => {
+    const before = (s.items as Item[] | undefined) ?? [];
+    const items = drop(before);
+    return items.length === before.length ? s : { ...s, items };
+  });
+}
+
 // A shot lives in its own folder, otherwise in the folder its scene is filed in ('' = root)
 export function shotFolderOf(project: Obj, shot: Obj): string {
   const folders = foldersOf(project);
   if (folders.some((f) => f.id === shot.folderId)) return String(shot.folderId);
-  const sceneItem = `scene-${shot.sceneId}`;
-  return folders.find((f) => f.items?.some((i) => i.id === sceneItem))?.id ?? '';
+  return folders.find((f) => f.items?.some((i) => i.kind === 'scene' && i.refId === shot.sceneId))?.id ?? '';
 }
 
 export function shotsInFolder(project: Obj, shots: Obj[], folderId: string): Obj[] {
@@ -163,11 +223,25 @@ export function moveToFolder(project: Obj, kind: string, refId: string, target: 
     return items.length === (f.items ?? []).length ? f : { ...f, items };
   });
   project.rootItems = target === '' ? [...without(rootItems), item] : without(rootItems);
+  const wasInShot = list(project, 'shots').some((s) =>
+    ((s.items as Item[] | undefined) ?? []).some((i) => i.kind === finalKind && i.refId === refId)
+  );
   project.shots = list(project, 'shots').map((s) => {
     const before = (s.items as Item[] | undefined) ?? [];
     const items = without(before);
     if (s.id === target) return { ...s, items: [...items, item] };
     return items.length === before.length ? s : { ...s, items };
   });
+  if (source === 'prompts') {
+    if (intoShot && target) {
+      project.prompts = list(project, 'prompts').map((p) => (p.id === refId ? { ...p, shotId: target } : p));
+    } else if (wasInShot) {
+      project.prompts = list(project, 'prompts').map((p) => {
+        if (p.id !== refId) return p;
+        const { shotId: _removed, ...rest } = p;
+        return rest;
+      });
+    }
+  }
   return item;
 }

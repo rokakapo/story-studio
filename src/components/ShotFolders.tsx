@@ -966,7 +966,8 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   looseShots.filter((s) => !q || shotMatches(s)).forEach((s) => rows.push(shotRow(s, 0)));
 
   return (
-    <aside className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-0 md:max-h-[calc(100vh-7rem)] overflow-y-auto studio-scrollbar rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2 space-y-1">
+    <aside className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-0 md:max-h-[calc(100vh-11.5rem)] flex flex-col overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2">
+      <div className="shrink-0 space-y-1 pb-1">
       <div className="flex items-center justify-between px-2 py-1">
         <span className="text-xs font-semibold text-zinc-500">المجلدات</span>
         <div className="flex items-center">
@@ -1027,19 +1028,22 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
         </button>
         <span className="text-[11px] text-zinc-500 px-1">{shots.length}</span>
       </div>
-
-      <div className="ps-4 space-y-1">
-        {rows}
       </div>
 
-      {unfiled.length > 0 && (
-        <div {...drop(null)} className={`pt-2 border-t border-zinc-200 dark:border-zinc-800 rounded-lg ${dropTarget === 'unfiled' ? 'ring-1 ring-studio-yellow' : ''}`}>
-          <p className="px-2 pb-1 text-[11px] text-zinc-500">غير مرتبة — اسحبها لأي مجلد</p>
-          <div className="max-h-[28rem] overflow-y-auto studio-scrollbar">
-            {unfiled.filter((i) => !q || matches(nameOf(i))).map((i) => itemRow(i, 0, false))}
-          </div>
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain studio-scrollbar pe-1 pb-2 space-y-1">
+        <div className="ps-4 space-y-1">
+          {rows}
         </div>
-      )}
+
+        {unfiled.length > 0 && (
+          <div {...drop(null)} className={`pt-2 border-t border-zinc-200 dark:border-zinc-800 rounded-lg ${dropTarget === 'unfiled' ? 'ring-1 ring-studio-yellow' : ''}`}>
+            <p className="px-2 pb-1 text-[11px] text-zinc-500">غير مرتبة — اسحبها لأي مجلد</p>
+            <div className="max-h-[28rem] overflow-y-auto studio-scrollbar">
+              {unfiled.filter((i) => !q || matches(nameOf(i))).map((i) => itemRow(i, 0, false))}
+            </div>
+          </div>
+        )}
+      </div>
 
       {menu && renderMenu()}
       {open && (
