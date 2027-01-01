@@ -966,7 +966,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   looseShots.filter((s) => !q || shotMatches(s)).forEach((s) => rows.push(shotRow(s, 0)));
 
   return (
-    <aside className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-0 md:max-h-[calc(100vh-11.5rem)] flex flex-col overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2">
+    <aside className="w-full md:w-80 xl:w-96 shrink-0 md:h-full md:min-h-0 flex flex-col overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2">
       <div className="shrink-0 space-y-1 pb-1">
       <div className="flex items-center justify-between px-2 py-1">
         <span className="text-xs font-semibold text-zinc-500">المجلدات</span>

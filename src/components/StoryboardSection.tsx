@@ -165,8 +165,8 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
   };
 
   return (
-    <div className="max-w-[100rem] mx-auto space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <div className="max-w-[100rem] w-full mx-auto flex flex-col gap-5 md:flex-1 md:min-h-0">
+      <div className="shrink-0 flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold flex items-center gap-2">
             <Camera className="w-6 h-6 text-studio-yellow" />
@@ -226,7 +226,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row items-start gap-5">
+      <div className="flex flex-col md:flex-row items-stretch gap-5 md:flex-1 md:min-h-0">
       <ShotFolders
         project={project}
         auth={auth}
@@ -244,7 +244,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
           setAnimaticIndex(0);
         }}
       />
-      <div className="flex-1 min-w-0 w-full">
+      <div className="flex-1 min-w-0 w-full md:h-full md:min-h-0 md:overflow-y-auto md:overscroll-contain studio-scrollbar md:pe-1 md:pb-2">
       {viewMode === 'grid' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-5">
           {visibleShots.map((shot, idx) => (

@@ -766,7 +766,11 @@ export default function App() {
           }}
         >
         <section
-          className={`flex-1 overflow-y-auto studio-scrollbar p-6 ${readOnly ? 'read-only' : ''}`}
+          className={`flex-1 min-h-0 studio-scrollbar p-6 ${
+            activeTab === 'storyboard'
+              ? 'overflow-y-auto md:overflow-hidden flex flex-col'
+              : 'overflow-y-auto'
+          } ${readOnly ? 'read-only' : ''}`}
         >
           {readOnly && (
             <div className="max-w-6xl mx-auto mb-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-600 dark:text-amber-300">
