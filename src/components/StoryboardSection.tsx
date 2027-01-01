@@ -1,5 +1,5 @@
 import { AssetImg } from './AssetImage';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Camera,
   GripVertical,
@@ -15,7 +15,8 @@ import {
 import { AuthSession, CameraMovement, FilmProject, ShotType, StoryboardShot } from '../types';
 import { DRAG_TYPE, ShotFolders } from './ShotFolders';
 import { ProjectUpdater } from './FolderItemModal';
-import { folderTree, shotsFor } from '../lib/folders';
+import { folderTree, moveBefore, shotsFor } from '../lib/folders';
+import { canEdit } from '../lib/permissions';
 import { uid } from '../lib/storage';
 
 interface StoryboardSectionProps {
@@ -139,8 +140,44 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
 
   const activeAnimaticShot = visibleShots[animaticIndex];
 
+  // Clicking a shot in the folders panel brings its card into view
+  const openShot = (id: string) => {
+    if (!visibleShots.some((s) => s.id === id)) {
+      setSelection('all');
+      setStatusFilter('all');
+    }
+    setViewMode('grid');
+    window.setTimeout(() => document.getElementById(`card-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  };
+
+  // Dragging a card onto another one reorders the shots
+  const canReorder = canEdit(project.myRole, 'storyboard');
+  const dragged = useRef<string | null>(null);
+  const [mark, setMark] = useState<{ id: string; after: boolean; side: boolean } | null>(null);
+  // Cards side by side split left/right (the page is right-to-left); a single column splits top/bottom
+  const dropSpot = (e: React.DragEvent<HTMLElement>, id: string) => {
+    const card = e.currentTarget;
+    const box = card.getBoundingClientRect();
+    const side = box.width < card.parentElement!.clientWidth * 0.9;
+    const rtl = getComputedStyle(card).direction === 'rtl';
+    const pastMiddle = side ? e.clientX > box.left + box.width / 2 : e.clientY > box.top + box.height / 2;
+    return { id, side, after: side && rtl ? !pastMiddle : pastMiddle };
+  };
+  const markStyle = (id: string): React.CSSProperties => {
+    if (mark?.id !== id) return {};
+    const rtl = document.documentElement.dir !== 'ltr';
+    const step = mark.after ? 5 : -5;
+    return { boxShadow: mark.side ? `${rtl ? -step : step}px 0 0 #facc15` : `0 ${step}px 0 #facc15` };
+  };
+  const reorderShot = (id: string, target: string, after: boolean) => {
+    if (id === target) return;
+    let next = moveBefore(shots, id, target);
+    if (after) next = moveBefore(next, target, id);
+    onChange(next);
+  };
+
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="max-w-[100rem] mx-auto space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold flex items-center gap-2">
@@ -213,6 +250,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
           setSelection(id);
           setAnimaticIndex(0);
         }}
+        onOpenShot={openShot}
         onStatusFilter={(status) => {
           setStatusFilter(status);
           setAnimaticIndex(0);
@@ -224,6 +262,7 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
           {visibleShots.map((shot, idx) => (
             <div
               key={shot.id}
+              id={`card-${shot.id}`}
               // The whole card drags to a folder, except when the press starts on a field (text selection)
               onMouseDown={(e) => {
                 e.currentTarget.draggable = !(e.target as HTMLElement).closest('input, textarea, select, button, label');
@@ -231,7 +270,29 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
               onDragStart={(e) => {
                 e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ type: 'shot', id: shot.id }));
                 e.dataTransfer.effectAllowed = 'move';
+                dragged.current = shot.id;
               }}
+              onDragEnd={() => {
+                dragged.current = null;
+                setMark(null);
+              }}
+              onDragOver={(e) => {
+                if (!canReorder || !dragged.current || dragged.current === shot.id) return;
+                e.preventDefault();
+                setMark(dropSpot(e, shot.id));
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMark(null);
+              }}
+              onDrop={(e) => {
+                const id = dragged.current;
+                if (!canReorder || !id) return;
+                e.preventDefault();
+                dragged.current = null;
+                setMark(null);
+                reorderShot(id, shot.id, dropSpot(e, shot.id).after);
+              }}
+              style={markStyle(shot.id)}
               className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface overflow-hidden flex flex-col"
             >
               {/* Frame canvas */}
@@ -252,14 +313,29 @@ export const StoryboardSection: React.FC<StoryboardSectionProps> = ({
                 )}
 
                 <span data-edit
-                  title="اسحب اللقطة إلى مجلد"
+                  title="اسحب اللقطة لترتيبها أو إلى مجلد"
                   className="absolute top-2 left-2 cursor-grab p-1 rounded bg-black/75 text-white"
                 >
                   <GripVertical className="w-3.5 h-3.5" />
                 </span>
 
-                <span className="absolute top-2 right-2 text-[11px] font-bold px-2 py-0.5 rounded bg-black/75 text-studio-yellow">
-                  #{idx + 1}
+                {/* Typing a number moves the shot to that position */}
+                <span className="absolute top-2 right-2 flex items-center text-[11px] font-bold px-2 py-0.5 rounded bg-black/75 text-studio-yellow">
+                  #
+                  <input
+                    key={`${shot.id}-${idx}`}
+                    defaultValue={idx + 1}
+                    inputMode="numeric"
+                    title="رقم اللقطة: اكتب رقم جديد لنقلها"
+                    onFocus={(e) => e.target.select()}
+                    onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                    onBlur={(e) => {
+                      const to = Math.min(visibleShots.length, Math.max(1, Math.floor(Number(e.target.value)) || idx + 1)) - 1;
+                      e.target.value = String(idx + 1);
+                      if (canReorder && to !== idx) reorderShot(shot.id, visibleShots[to].id, to > idx);
+                    }}
+                    className="w-7 bg-transparent text-center focus:outline-none focus:bg-zinc-800 rounded"
+                  />
                 </span>
 
                 <label data-edit className="absolute bottom-2 left-2 cursor-pointer px-2.5 py-1 rounded bg-black/75 hover:bg-black text-white text-[11px] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition">

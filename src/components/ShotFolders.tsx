@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
+  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -34,6 +35,7 @@ import {
   FolderItemKind,
   ProjectFile,
   ShotFolder,
+  StoryboardShot,
 } from '../types';
 import { uid } from '../lib/storage';
 import { uploadProjectAsset } from '../lib/api';
@@ -70,6 +72,7 @@ interface ShotFoldersProps {
   statusFilter: string;
   onSelect: (id: string) => void;
   onStatusFilter: (status: string) => void;
+  onOpenShot: (id: string) => void;
 }
 
 const STATUSES = ['all', 'مسودة', 'قيد المراجعة', 'معتمد'];
@@ -97,6 +100,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   statusFilter,
   onSelect,
   onStatusFilter,
+  onOpenShot,
 }) => {
   const folders = project.shotFolders ?? [];
   const rootItems = project.rootItems ?? [];
@@ -158,7 +162,16 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const tree = folderTree(folders);
   const hidden = new Set<string>();
   collapsed.forEach((id) => subtreeIds(folders, id).forEach((child) => child !== id && hidden.add(child)));
-  const found = (f: ShotFolder) => matches(f.name) || (f.items ?? []).some((i) => matches(nameOf(i)));
+  // A shot is listed under its folder, otherwise under its scene, otherwise under the project
+  const folderIds = new Set(folders.map((f) => f.id));
+  const inFolderShots = (id: string) => shots.filter((s) => s.folderId === id);
+  const sceneShots = (sceneId: string) => shots.filter((s) => s.sceneId === sceneId && !folderIds.has(s.folderId ?? ''));
+  const looseShots = shots.filter((s) => !folderIds.has(s.folderId ?? '') && !project.scenes.some((x) => x.id === s.sceneId));
+  const itemShots = (i: FolderItem) => (i.kind === 'scene' ? sceneShots(i.refId) : []);
+  const found = (f: ShotFolder) =>
+    matches(f.name) ||
+    inFolderShots(f.id).some((s) => matches(s.title)) ||
+    (f.items ?? []).some((i) => matches(nameOf(i)) || itemShots(i).some((s) => matches(s.title)));
   const shown = q
     ? tree.filter((n) => [...subtreeIds(folders, n.folder.id)].some((id) => folders.some((f) => f.id === id && found(f))))
     : tree.filter((n) => !hidden.has(n.folder.id));
@@ -227,6 +240,17 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
       return patch;
     });
   };
+
+  // Change where a shot belongs and, when dropped on another shot, its order
+  const placeShot = (id: string, change: Partial<StoryboardShot>, spot?: { id: string; after: boolean }) =>
+    onUpdate(project.id, (p) => {
+      let next = p.shots.map((s) => (s.id === id ? { ...s, ...change } : s));
+      if (spot && spot.id !== id) {
+        next = moveBefore(next, id, spot.id);
+        if (spot.after) next = moveBefore(next, spot.id, id);
+      }
+      return { shots: next };
+    });
 
   const addEpisode = () => {
     const id = uid('ep');
@@ -357,7 +381,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   // null means "into the folder"; otherwise before (false) or after (true) the row.
   // Shots and files from the computer can only go into a folder.
   const edge = (e: React.DragEvent, canNest: boolean) => {
-    if (!dragging.current || !canFolders) return null;
+    if (!dragging.current || dragging.current.type === 'shot' || !canFolders) return null;
     const box = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientY - box.top) / box.height;
     return canNest && ratio > 0.3 && ratio < 0.7 ? null : ratio >= 0.5;
@@ -477,17 +501,76 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
   const iconButton = (active: boolean) =>
     `p-1 rounded ${active ? 'text-studio-yellow' : 'text-zinc-500 hover:text-studio-yellow'}`;
 
+  // A drag with no local data is a card coming from the grid
+  const maybeShot = (e: React.DragEvent) =>
+    canFolders && e.dataTransfer.types.includes(DRAG_TYPE) && (!dragging.current || dragging.current.type === 'shot');
+  const shotIn = (e: React.DragEvent) => {
+    const raw = e.dataTransfer.getData(DRAG_TYPE);
+    const data = raw ? (JSON.parse(raw) as DragData) : null;
+    return canFolders && data?.type === 'shot' ? data.id : null;
+  };
+
+  const shotRow = (shot: StoryboardShot, depth: number) => (
+    <div
+      key={shot.id}
+      draggable={canFolders}
+      onDragStart={drag({ type: 'shot', id: shot.id })}
+      onDragEnd={endDrag}
+      onDragOver={(e) => {
+        if (!maybeShot(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const box = e.currentTarget.getBoundingClientRect();
+        setDropTarget(null);
+        setLine({ key: shot.id, after: e.clientY > box.top + box.height / 2 });
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLine(null);
+      }}
+      onDrop={(e) => {
+        const id = shotIn(e);
+        if (!id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const box = e.currentTarget.getBoundingClientRect();
+        endDrag();
+        const inside = folderIds.has(shot.folderId ?? '');
+        placeShot(id, inside ? { folderId: shot.folderId } : { folderId: undefined, sceneId: shot.sceneId }, {
+          id: shot.id,
+          after: e.clientY > box.top + box.height / 2,
+        });
+      }}
+      className={`${rowClass(false, false)} cursor-grab`}
+      style={{ marginInlineStart: depth * 14, ...lineStyle(shot.id) }}
+    >
+      <button onClick={() => onOpenShot(shot.id)} title={shot.title} className="flex flex-1 min-w-0 items-center gap-2 px-2 py-1 text-xs text-zinc-500 dark:text-zinc-400">
+        <Camera className="w-3.5 h-3.5 shrink-0" />
+        <span className="shrink-0 tabular-nums">{shots.indexOf(shot) + 1}.</span>
+        <span className="truncate">{shot.title}</span>
+      </button>
+    </div>
+  );
+
   const itemRow = (i: FolderItem, depth: number, inFolder: boolean) => {
     const label = nameOf(i);
     if (label === undefined) return null;
     const active = i.kind === 'scene' && activeId === `scene:${i.refId}`;
+    const nested = itemShots(i);
+    const closed = !q && collapsed.has(i.id);
     return (
+      <React.Fragment key={i.id}>
       <div
-        key={i.id}
         draggable={canFolders}
         onDragStart={drag({ type: 'item', kind: i.kind, refId: i.refId })}
         onDragEnd={endDrag}
         onDragOver={(e) => {
+          if (i.kind === 'scene' && maybeShot(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            setLine(null);
+            setDropTarget(i.id);
+            return;
+          }
           const data = dragging.current;
           if (!canFolders || !data || (!inFolder && data.type !== 'item')) return;
           e.preventDefault();
@@ -496,9 +579,19 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           setLine({ key: i.id, after: edge(e, false)! });
         }}
         onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setLine(null);
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setLine(null);
+          setDropTarget(null);
         }}
         onDrop={(e) => {
+          const shotId = i.kind === 'scene' ? shotIn(e) : null;
+          if (shotId) {
+            e.preventDefault();
+            e.stopPropagation();
+            endDrag();
+            placeShot(shotId, { sceneId: i.refId, folderId: undefined });
+            return;
+          }
           const data = dragging.current;
           if (!canFolders || !data || (!inFolder && data.type !== 'item')) return;
           e.preventDefault();
@@ -507,9 +600,23 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           endDrag();
           reorder(data, i.id, after);
         }}
-        className={`${rowClass(active, false)} cursor-grab`}
+        className={`${rowClass(active, dropTarget === i.id)} cursor-grab`}
         style={{ marginInlineStart: depth * 14, ...lineStyle(i.id) }}
       >
+        {nested.length > 0 && (
+          <button
+            onClick={() =>
+              setCollapsed((prev) => {
+                const next = new Set(prev);
+                if (!next.delete(i.id)) next.add(i.id);
+                return next;
+              })
+            }
+            className="p-0.5 text-zinc-500"
+          >
+            {closed ? <ChevronLeft className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+        )}
         <button
           onClick={() => (i.kind === 'scene' ? onSelect(`scene:${i.refId}`) : setOpen(i))}
           className="flex flex-1 min-w-0 items-center gap-2 px-2 py-1 text-xs"
@@ -528,6 +635,8 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
           </button>
         )}
       </div>
+      {!closed && nested.map((s) => shotRow(s, depth + 1))}
+      </React.Fragment>
     );
   };
 
@@ -750,7 +859,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     const stop = Math.min(end ?? list.length, list.length);
     while (level.used < stop) {
       const i = list[level.used++];
-      if (!level.closed && (!q || (level.folder && matches(level.folder.name)) || matches(nameOf(i)))) {
+      if (!level.closed && (!q || (level.folder && matches(level.folder.name)) || matches(nameOf(i)) || itemShots(i).some((s) => matches(s.title)))) {
         rows.push(itemRow(i, level.depth + 1, true));
       }
     }
@@ -809,12 +918,18 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
     itemsUpTo(stack[stack.length - 1], f.at);
     const closed = !q && collapsed.has(f.id);
     rows.push(folderRow(f, depth, closed));
+    if (!closed) {
+      inFolderShots(f.id)
+        .filter((s) => !q || matches(f.name) || matches(s.title))
+        .forEach((s) => rows.push(shotRow(s, depth + 1)));
+    }
     stack.push({ folder: f, depth, used: 0, closed });
   }
   while (stack.length) closeLevel();
+  looseShots.filter((s) => !q || matches(s.title)).forEach((s) => rows.push(shotRow(s, 0)));
 
   return (
-    <aside className="w-full md:w-60 shrink-0 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2 space-y-1">
+    <aside className="w-full md:w-80 xl:w-96 shrink-0 md:sticky md:top-0 md:max-h-[calc(100vh-7rem)] overflow-y-auto studio-scrollbar rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-studio-surface p-2 space-y-1">
       <div className="flex items-center justify-between px-2 py-1">
         <span className="text-xs font-semibold text-zinc-500">المجلدات</span>
         <div className="flex items-center">
@@ -883,7 +998,7 @@ export const ShotFolders: React.FC<ShotFoldersProps> = ({
       {unfiled.length > 0 && (
         <div {...drop(null)} className={`pt-2 border-t border-zinc-200 dark:border-zinc-800 rounded-lg ${dropTarget === 'unfiled' ? 'ring-1 ring-studio-yellow' : ''}`}>
           <p className="px-2 pb-1 text-[11px] text-zinc-500">غير مرتبة — اسحبها لأي مجلد</p>
-          <div className="max-h-72 overflow-y-auto studio-scrollbar">
+          <div className="max-h-[28rem] overflow-y-auto studio-scrollbar">
             {unfiled.filter((i) => !q || matches(nameOf(i))).map((i) => itemRow(i, 0, false))}
           </div>
         </div>
